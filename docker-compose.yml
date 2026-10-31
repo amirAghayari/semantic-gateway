@@ -26,7 +26,7 @@ services:
       POSTGRES_PASSWORD: app_dev_password
       POSTGRES_DB: semantic_gateway
     ports:
-      - "5432:5432"
+      - "5433:5432"
     volumes:
       - postgres_data:/var/lib/postgresql
       - ./docker/postgres/init.sql:/docker-entrypoint-initdb.d/00-init.sql:ro
