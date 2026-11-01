@@ -3,7 +3,8 @@ services:
     build:
       context: .
       target: development
-    command: npm run start:dev
+    # The named node_modules volume can outlive the image and miss newly added dependencies.
+    command: sh -c "npm ci && npm run db:generate && npx nest start --watch"
     env_file: .env
     environment:
       DATABASE_URL: postgresql://app:app_dev_password@postgres:5432/semantic_gateway?schema=public
