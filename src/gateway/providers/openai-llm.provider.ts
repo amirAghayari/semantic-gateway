@@ -1,23 +1,21 @@
 import { Injectable } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import { ILLMProvider } from "./llm-provider.interface";
+import {
+  getCompletionSettings,
+  getEmbeddingModel,
+} from "../gateway-models.config.js";
 
 @Injectable()
 export class OpenAiLlmProvider implements ILLMProvider {
   private readonly apiKey: string;
   private readonly embeddingModel: string;
-  private readonly chatModel: string;
+  private readonly completionSettings: ReturnType<typeof getCompletionSettings>;
 
   constructor(private readonly configService: ConfigService) {
     this.apiKey = this.configService.get<string>("OPENAI_API_KEY", "");
-    this.embeddingModel = this.configService.get<string>(
-      "EMBEDDING_MODEL",
-      "text-embedding-3-small",
-    );
-    this.chatModel = this.configService.get<string>(
-      "OPENAI_CHAT_MODEL",
-      "gpt-4o-mini",
-    );
+    this.embeddingModel = getEmbeddingModel(this.configService);
+    this.completionSettings = getCompletionSettings(this.configService);
   }
 
   async generateEmbedding(text: string): Promise<number[]> {
@@ -30,13 +28,29 @@ export class OpenAiLlmProvider implements ILLMProvider {
     return response.data[0].embedding;
   }
 
-  async chatCompletion(prompt: string) {
+  async chatCompletion(
+    prompt: string,
+    options: { systemPrompt?: string; temperature?: number; topP?: number } = {},
+  ) {
     const completion = await this.openAiRequest<{
       choices: Array<{ message: { content: string | null } }>;
       usage?: { prompt_tokens?: number; completion_tokens?: number };
     }>("/chat/completions", {
-      model: this.chatModel,
-      messages: [{ role: "user", content: prompt }],
+      model: this.completionSettings.model,
+      messages: [
+        ...((options.systemPrompt ?? this.completionSettings.systemPrompt)
+          ? [
+              {
+                role: "system" as const,
+                content:
+                  options.systemPrompt ?? this.completionSettings.systemPrompt,
+              },
+            ]
+          : []),
+        { role: "user", content: prompt },
+      ],
+      temperature: options.temperature ?? this.completionSettings.temperature,
+      top_p: options.topP ?? this.completionSettings.topP,
     });
 
     return {

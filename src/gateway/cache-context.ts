@@ -1,0 +1,35 @@
+import { createHash } from "node:crypto";
+import type { CacheScope } from "./interfaces/gateway.repository.interface.js";
+
+export interface CacheContext {
+  scope: CacheScope;
+  embeddingModel: string;
+  completionModel: string;
+  systemPromptVersion: string;
+  generationParameters: Record<string, number | string | boolean | null>;
+}
+
+function canonicalize(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(canonicalize);
+  if (value !== null && typeof value === "object") {
+    return Object.fromEntries(
+      Object.entries(value)
+        .sort(([left], [right]) => left.localeCompare(right))
+        .map(([key, nested]) => [key, canonicalize(nested)]),
+    );
+  }
+  return value;
+}
+
+export function fingerprintCacheContext(context: CacheContext): string {
+  const cacheContext = {
+    scope: context.scope,
+    embeddingModel: context.embeddingModel,
+    completionModel: context.completionModel,
+    systemPromptVersion: context.systemPromptVersion,
+  };
+
+  return createHash("sha256")
+    .update(JSON.stringify(canonicalize(cacheContext)))
+    .digest("hex");
+}

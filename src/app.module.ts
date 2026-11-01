@@ -9,6 +9,7 @@ import { GatewayModule } from "./gateway/gateway.module.js";
 import { loggerModuleOptions } from "./logger/logger.config.js";
 import { ApiExceptionFilter } from "./common/filters/api-exception.filter.js";
 import { ApiResponseInterceptor } from "./common/interceptors/api-response.interceptor.js";
+import { DataRetentionService } from "./prisma/data-retention.service.js";
 
 @Module({
   imports: [
@@ -25,6 +26,7 @@ import { ApiResponseInterceptor } from "./common/interceptors/api-response.inter
   providers: [
     { provide: APP_INTERCEPTOR, useClass: ApiResponseInterceptor },
     { provide: APP_FILTER, useClass: ApiExceptionFilter },
+    DataRetentionService,
   ],
 })
 export class AppModule {}
