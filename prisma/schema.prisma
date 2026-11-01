@@ -8,6 +8,7 @@ datasource db {
 
 generator client {
   provider = "prisma-client-js"
+  output   = "../generated/prisma"
 }
 
 // ==========================================
@@ -45,7 +46,6 @@ model SemanticCache {
   createdAt DateTime @default(now()) @map("created_at") // Timestamp when the cache entry was created
   updatedAt DateTime @updatedAt @map("updated_at") // Timestamp when the cache entry was last updated
 
-  @@index([embedding])
   @@map("semantic_cache")
 }
 
