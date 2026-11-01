@@ -1,5 +1,3 @@
-// src/gateway/gateway.repository.interface.ts
-
 export interface IGatewayRepository {
   findSimilarCache(
     embedding: number[],
@@ -20,7 +18,6 @@ export interface IGatewayRepository {
 
   incrementHitCount(id: string): Promise<void>;
 
-  // todo :  write this on requestLog interface not here
   createRequestLog(data: {
     apiKeyId?: string;
     prompt: string;
@@ -29,7 +26,7 @@ export interface IGatewayRepository {
     latencyMs: number;
     promptTokens?: number;
     completionTokens?: number;
-  }): Promise<any>;
+  }): Promise<void>;
 }
 
 // توکن اختصاصی برای تزریق وابستگی (Dependency Injection Token)

@@ -22,7 +22,7 @@ export class PrismaGatewayRepository implements IGatewayRepository {
         prompt, 
         response, 
         (1 - (embedding <=> ${vectorString}::vector)) AS similarity
-      FROM semantic_caches
+      FROM semantic_cache
       WHERE (1 - (embedding <=> ${vectorString}::vector)) >= ${threshold}
       ORDER BY similarity DESC
       LIMIT 1;
@@ -62,7 +62,7 @@ export class PrismaGatewayRepository implements IGatewayRepository {
     promptTokens?: number;
     completionTokens?: number;
   }) {
-    return await this.prisma.requestLog.create({
+    await this.prisma.requestLog.create({
       data: {
         apiKeyId: data.apiKeyId,
         prompt: data.prompt,

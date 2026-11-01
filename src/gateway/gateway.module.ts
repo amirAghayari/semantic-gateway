@@ -4,12 +4,15 @@ import { GatewayService } from "./gateway.service";
 import { PrismaModule } from "../prisma/prisma.module";
 import { GATEWAY_REPOSITORY } from "./interfaces/gateway.repository.interface";
 import { PrismaGatewayRepository } from "./repositories/prisma-gateway.repository";
+import { OpenAiLlmProvider } from "./providers/openai-llm.provider.js";
+import { LLM_PROVIDER } from "./providers/llm-provider.interface.js";
 
 @Module({
   imports: [PrismaModule],
   controllers: [GatewayController],
   providers: [
     GatewayService,
+    { provide: LLM_PROVIDER, useClass: OpenAiLlmProvider },
     {
       provide: GATEWAY_REPOSITORY,
       useClass: PrismaGatewayRepository,

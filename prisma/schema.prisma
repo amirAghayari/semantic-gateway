@@ -58,7 +58,7 @@ model RequestLog {
   apiKey ApiKey? @relation(fields: [apiKeyId], references: [id] , onDelete: SetNull) // Relation to the ApiKey model
 
   prompt String @db.Text // The prompt sent to the AI model
-  isChacheHit Boolean @default(false) @map("is_cache_hit") // Indicates if the response was served from cache
+  isCacheHit Boolean @default(false) @map("is_cache_hit") // Indicates if the response was served from cache
   similarity Float?
   latencyMs Int @map("latency_ms") // The time taken to process the request in milliseconds
 
