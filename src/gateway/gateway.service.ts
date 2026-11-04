@@ -14,7 +14,7 @@ import {
 import {
   LLM_PROVIDER,
   type ILLMProvider,
-} from "./providers/llm-provider.interface.js";
+} from "./interfaces/llm-provider.interface.js";
 import {
   getCompletionSettings,
   getEmbeddingModel,
@@ -179,22 +179,25 @@ export class GatewayService {
       );
 
       await this.persistBestEffort("failed request log", [
-        ["write failure request log", () =>
-          this.gatewayRepository.createRequestLog({
-            apiKeyId: identity.apiKeyId,
-            prompt: persistedPrompt,
-            isCacheHit: false,
-            similarity: null,
-            latencyMs: this.elapsedMs(startedAt),
-            completionModel:
-              stage === "completion_provider"
-                ? this.completionSettings.model
-                : undefined,
-            errorStage: stage,
-            errorCode: failure.errorCode,
-            errorType: failure.errorType,
-            statusCode: failure.statusCode,
-          })],
+        [
+          "write failure request log",
+          () =>
+            this.gatewayRepository.createRequestLog({
+              apiKeyId: identity.apiKeyId,
+              prompt: persistedPrompt,
+              isCacheHit: false,
+              similarity: null,
+              latencyMs: this.elapsedMs(startedAt),
+              completionModel:
+                stage === "completion_provider"
+                  ? this.completionSettings.model
+                  : undefined,
+              errorStage: stage,
+              errorCode: failure.errorCode,
+              errorType: failure.errorType,
+              statusCode: failure.statusCode,
+            }),
+        ],
       ]);
       throw error;
     }
@@ -218,7 +221,8 @@ export class GatewayService {
   }): Promise<GatewayResult> {
     const completion = await this.llmProvider.chatCompletion(input.prompt, {
       systemPrompt: this.completionSettings.systemPrompt,
-      temperature: input.cacheContext.generationParameters.temperature as number,
+      temperature: input.cacheContext.generationParameters
+        .temperature as number,
       topP: input.cacheContext.generationParameters.topP as number,
     });
     const latencyMs = this.elapsedMs(input.startedAt);
@@ -297,12 +301,8 @@ export class GatewayService {
   } {
     const errorType =
       error instanceof Error ? error.constructor.name : typeof error;
-    let category:
-      | "http"
-      | "network"
-      | "provider"
-      | "database"
-      | "internal" = "internal";
+    let category: "http" | "network" | "provider" | "database" | "internal" =
+      "internal";
     let statusCode = 500;
 
     if (error instanceof HttpException) {

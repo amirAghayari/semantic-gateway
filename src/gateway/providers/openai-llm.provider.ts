@@ -1,6 +1,6 @@
 import { Injectable } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
-import { ILLMProvider } from "./llm-provider.interface";
+import { ILLMProvider } from "../interfaces/llm-provider.interface";
 import {
   getCompletionSettings,
   getEmbeddingModel,
@@ -30,7 +30,11 @@ export class OpenAiLlmProvider implements ILLMProvider {
 
   async chatCompletion(
     prompt: string,
-    options: { systemPrompt?: string; temperature?: number; topP?: number } = {},
+    options: {
+      systemPrompt?: string;
+      temperature?: number;
+      topP?: number;
+    } = {},
   ) {
     const completion = await this.openAiRequest<{
       choices: Array<{ message: { content: string | null } }>;
