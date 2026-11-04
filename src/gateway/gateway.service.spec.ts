@@ -90,6 +90,7 @@ describe("GatewayService", () => {
     const result = await service.processRequest("Test prompt", {
       apiKeyId: "key-1",
       tenantId: null,
+      cacheScope: "private",
     } satisfies GatewayIdentity);
 
     expect(result.source).toBe("cache");
@@ -105,6 +106,7 @@ describe("GatewayService", () => {
     const result = await service.processRequest("New prompt", {
       apiKeyId: "key-1",
       tenantId: null,
+      cacheScope: "private",
     } satisfies GatewayIdentity);
 
     expect(result.source).toBe("llm");

@@ -21,6 +21,7 @@ model ApiKey {
   isActive Boolean @default(true) @map("is_active") // Indicates if the API key is active
   createdAt DateTime @default(now()) @map("created_at") // Timestamp when the API key was created
   tenantId String? @map("tenant_id")
+  cacheScope String @default("private") @map("cache_scope")
   tenant Tenant? @relation(fields: [tenantId], references: [id], onDelete: SetNull)
 
 // relationships

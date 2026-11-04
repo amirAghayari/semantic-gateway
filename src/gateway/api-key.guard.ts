@@ -10,6 +10,7 @@ import { PrismaService } from "../prisma/prisma.service.js";
 export interface GatewayIdentity {
   apiKeyId: string;
   tenantId: string | null;
+  cacheScope: string;
 }
 
 interface AuthenticatedRequest {
@@ -32,7 +33,7 @@ export class ApiKeyGuard implements CanActivate {
     const keyHash = createHash("sha256").update(providedKey).digest("hex");
     const apiKey = await this.prisma.apiKey.findUnique({
       where: { keyHash },
-      select: { id: true, isActive: true, tenantId: true },
+      select: { id: true, isActive: true, tenantId: true, cacheScope: true },
     });
 
     if (!apiKey?.isActive) {
@@ -42,6 +43,7 @@ export class ApiKeyGuard implements CanActivate {
     request.gatewayIdentity = {
       apiKeyId: apiKey.id,
       tenantId: apiKey.tenantId,
+      cacheScope: apiKey.cacheScope,
     };
     return true;
   }

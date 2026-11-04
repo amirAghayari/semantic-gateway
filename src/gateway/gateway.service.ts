@@ -36,7 +36,6 @@ export class GatewayService {
   private readonly similarityThreshold: number;
   private readonly embeddingModel: string;
   private readonly completionSettings: ReturnType<typeof getCompletionSettings>;
-  private readonly cacheScopePolicy: CacheScope["type"];
   private readonly storePrompts: boolean;
 
   constructor(
@@ -64,12 +63,6 @@ export class GatewayService {
 
     this.embeddingModel = getEmbeddingModel(configService);
     this.completionSettings = getCompletionSettings(configService);
-
-    const cacheScope = configService.get<string>("CACHE_SCOPE", "private");
-    if (!["private", "tenant", "global"].includes(cacheScope)) {
-      throw new Error("CACHE_SCOPE must be private, tenant, or global");
-    }
-    this.cacheScopePolicy = cacheScope as CacheScope["type"];
 
     const storePrompts = configService.get<string | boolean>(
       "STORE_PROMPTS",
@@ -271,7 +264,7 @@ export class GatewayService {
   }
 
   private resolveCacheScope(identity: GatewayIdentity): CacheScope {
-    switch (this.cacheScopePolicy) {
+    switch (identity.cacheScope) {
       case "private":
         return {
           type: "private",
@@ -287,6 +280,8 @@ export class GatewayService {
         return { type: "tenant", apiKeyId: null, tenantId: identity.tenantId };
       case "global":
         return { type: "global", apiKeyId: null, tenantId: null };
+      default:
+        throw new ForbiddenException("This API key has an invalid cache scope");
     }
   }
 
