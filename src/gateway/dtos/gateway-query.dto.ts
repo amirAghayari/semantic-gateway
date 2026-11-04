@@ -1,11 +1,18 @@
 import { ApiProperty } from "@nestjs/swagger";
-import { IsString, IsNotEmpty, MaxLength } from "class-validator";
+import { Transform } from "class-transformer";
+import { IsNotEmpty, IsString, MaxLength } from "class-validator";
 
 export class GatewayQueryDto {
   @ApiProperty({
+    type: String,
+    required: true,
     example: "What is semantic caching in LLM gateways?",
-    description: "The prompt to send to the LLM",
+    description:
+      "The user prompt to process. Leading and trailing whitespace is removed.",
+    minLength: 1,
+    maxLength: 4000,
   })
+  @Transform(({ value }) => (typeof value === "string" ? value.trim() : value))
   @IsString({ message: "Prompt must be a string" })
   @IsNotEmpty({ message: "Prompt cannot be empty" })
   @MaxLength(4000, { message: "Prompt is too long (max 4000 characters)" })

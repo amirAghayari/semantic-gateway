@@ -1,31 +1,50 @@
 import { Test, TestingModule } from "@nestjs/testing";
 import { jest } from "@jest/globals";
 import { GatewayService } from "./gateway.service";
-import { GATEWAY_REPOSITORY } from "./interfaces/gateway.repository.interface";
+import {
+  GATEWAY_REPOSITORY,
+  type IGatewayRepository,
+} from "./interfaces/gateway.repository.interface";
 import { ConfigService } from "@nestjs/config";
 import { PinoLogger } from "nestjs-pino";
-import { LLM_PROVIDER } from "./interfaces/llm-provider.interface";
+import {
+  LLM_PROVIDER,
+  type ILLMProvider,
+} from "./interfaces/llm-provider.interface";
+import type { GatewayIdentity } from "./api-key.guard";
 
 describe("GatewayService", () => {
   let service: GatewayService;
-  let mockGatewayRepository: any;
-  let mockLlmProvider: any;
+  let mockGatewayRepository: jest.Mocked<IGatewayRepository>;
+  let mockLlmProvider: jest.Mocked<ILLMProvider>;
 
   beforeEach(async () => {
     mockGatewayRepository = {
-      findSimilarCache: jest.fn(),
-      incrementHitCount: jest.fn(),
-      createRequestLog: jest.fn(),
-      saveToCache: jest.fn(),
+      findSimilarCache: jest
+        .fn<IGatewayRepository["findSimilarCache"]>()
+        .mockResolvedValue(null),
+      incrementHitCount: jest
+        .fn<IGatewayRepository["incrementHitCount"]>()
+        .mockResolvedValue(undefined),
+      createRequestLog: jest
+        .fn<IGatewayRepository["createRequestLog"]>()
+        .mockResolvedValue(undefined),
+      saveToCache: jest
+        .fn<IGatewayRepository["saveToCache"]>()
+        .mockResolvedValue(undefined),
     };
 
     mockLlmProvider = {
-      generateEmbedding: jest.fn().mockResolvedValue([0.1, 0.2, 0.3]),
-      chatCompletion: jest.fn().mockResolvedValue({
-        content: "Mocked LLM Response",
-        promptTokens: 10,
-        completionTokens: 20,
-      }),
+      generateEmbedding: jest
+        .fn<ILLMProvider["generateEmbedding"]>()
+        .mockResolvedValue([0.1, 0.2, 0.3]),
+      chatCompletion: jest
+        .fn<ILLMProvider["chatCompletion"]>()
+        .mockResolvedValue({
+          content: "Mocked LLM Response",
+          promptTokens: 10,
+          completionTokens: 20,
+        }),
     };
 
     const module: TestingModule = await Test.createTestingModule({
@@ -70,7 +89,8 @@ describe("GatewayService", () => {
 
     const result = await service.processRequest("Test prompt", {
       apiKeyId: "key-1",
-    } as any);
+      tenantId: null,
+    } satisfies GatewayIdentity);
 
     expect(result.source).toBe("cache");
     expect(result.response).toBe("Cached response");
@@ -84,7 +104,8 @@ describe("GatewayService", () => {
 
     const result = await service.processRequest("New prompt", {
       apiKeyId: "key-1",
-    } as any);
+      tenantId: null,
+    } satisfies GatewayIdentity);
 
     expect(result.source).toBe("llm");
     expect(result.response).toBe("Mocked LLM Response");
