@@ -7,6 +7,8 @@ import { PrismaGatewayRepository } from "./repositories/prisma-gateway.repositor
 import { OpenAiLlmProvider } from "./providers/openai-llm.provider.js";
 import { LLM_PROVIDER } from "./interfaces/llm-provider.interface.js";
 import { ApiKeyGuard } from "./api-key.guard.js";
+import { OpenRouterLlmProvider } from "./providers/openrouter-llm.provider";
+import { ConfigService } from "@nestjs/config";
 
 @Module({
   imports: [PrismaModule],
@@ -14,7 +16,20 @@ import { ApiKeyGuard } from "./api-key.guard.js";
   providers: [
     GatewayService,
     ApiKeyGuard,
-    { provide: LLM_PROVIDER, useClass: OpenAiLlmProvider },
+    {
+      provide: LLM_PROVIDER,
+      useFactory: (configService) => {
+        const providerType = configService
+          .get("LLM_PROVIDER", "openai")
+          .trim()
+          .toLowerCase();
+        if (providerType === "openrouter") {
+          return new OpenRouterLlmProvider(configService);
+        }
+        return new OpenAiLlmProvider(configService);
+      },
+      inject: [ConfigService],
+    },
     {
       provide: GATEWAY_REPOSITORY,
       useClass: PrismaGatewayRepository,

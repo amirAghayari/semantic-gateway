@@ -35,7 +35,11 @@ export class OpenAiLlmProvider implements ILLMProvider {
       temperature?: number;
       topP?: number;
     } = {},
-  ) {
+  ) : Promise<{
+    content: string;
+    promptTokens: number;
+    completionTokens: number;
+  }> {
     const completion = await this.openAiRequest<{
       choices: Array<{ message: { content: string | null } }>;
       usage?: { prompt_tokens?: number; completion_tokens?: number };
