@@ -23,6 +23,7 @@ import {
 import type { CacheScope } from "./interfaces/gateway.repository.interface.js";
 import type { GatewayIdentity } from "./api-key.guard.js";
 import type { CacheContext } from "./cache-context.js";
+import { LlmProviderException } from "./errors/llm-provider.exception.js";
 
 export interface GatewayResult {
   source: "cache" | "llm";
@@ -303,6 +304,9 @@ export class GatewayService {
     if (error instanceof HttpException) {
       category = "http";
       statusCode = error.getStatus();
+    } else if (error instanceof LlmProviderException) {
+      category = "provider";
+      statusCode = error.statusCode ?? (error.retryable ? 503 : 502);
     } else if (error instanceof TypeError) {
       category = "network";
       statusCode = 502;

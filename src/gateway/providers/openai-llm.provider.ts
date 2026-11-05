@@ -1,31 +1,62 @@
 import { Injectable } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
-import { ILLMProvider } from "../interfaces/llm-provider.interface";
+import { ILLMProvider } from "../interfaces/llm-provider.interface.js";
 import {
   getCompletionSettings,
   getEmbeddingModel,
 } from "../gateway-models.config.js";
+import { LlmProviderException } from "../errors/llm-provider.exception.js";
+
+type EmbeddingResponse = { data?: Array<{ embedding?: unknown }> };
+type ChatCompletionResponse = {
+  choices?: Array<{ message?: { content?: unknown } }>;
+  usage?: { prompt_tokens?: number; completion_tokens?: number };
+};
 
 @Injectable()
 export class OpenAiLlmProvider implements ILLMProvider {
   private readonly apiKey: string;
   private readonly embeddingModel: string;
   private readonly completionSettings: ReturnType<typeof getCompletionSettings>;
+  private readonly embeddingTimeoutMs: number;
+  private readonly chatTimeoutMs: number;
 
   constructor(private readonly configService: ConfigService) {
-    this.apiKey = this.configService.get<string>("OPENAI_API_KEY", "");
+    const apiKey = this.configService.get<string>("OPENAI_API_KEY");
+    if (!apiKey) throw new Error("OPENAI_API_KEY is not set");
+
+    this.apiKey = apiKey;
     this.embeddingModel = getEmbeddingModel(this.configService);
     this.completionSettings = getCompletionSettings(this.configService);
+    this.embeddingTimeoutMs = this.getTimeout("OPENAI_EMBEDDING_TIMEOUT_MS", 30_000);
+    this.chatTimeoutMs = this.getTimeout("OPENAI_CHAT_TIMEOUT_MS", 60_000);
   }
 
   async generateEmbedding(text: string): Promise<number[]> {
-    const response = await this.openAiRequest<{
-      data: Array<{ embedding: number[] }>;
-    }>("/embeddings", {
-      model: this.embeddingModel,
-      input: text.trim().replace(/\n/g, " "),
-    });
-    return response.data[0].embedding;
+    const response = await this.openAiRequest<EmbeddingResponse>(
+      "/embeddings",
+      {
+        model: this.embeddingModel,
+        input: text.trim().replace(/\n/g, " "),
+      },
+      this.embeddingTimeoutMs,
+    );
+
+    const embedding = response.data?.[0]?.embedding;
+    if (
+      !Array.isArray(embedding) ||
+      embedding.length === 0 ||
+      !embedding.every(
+        (value): value is number =>
+          typeof value === "number" && Number.isFinite(value),
+      )
+    ) {
+      throw new LlmProviderException(
+        "OpenAI returned an invalid embedding response",
+        "openai",
+      );
+    }
+    return embedding;
   }
 
   async chatCompletion(
@@ -35,55 +66,112 @@ export class OpenAiLlmProvider implements ILLMProvider {
       temperature?: number;
       topP?: number;
     } = {},
-  ) : Promise<{
+  ): Promise<{
     content: string;
     promptTokens: number;
     completionTokens: number;
   }> {
-    const completion = await this.openAiRequest<{
-      choices: Array<{ message: { content: string | null } }>;
-      usage?: { prompt_tokens?: number; completion_tokens?: number };
-    }>("/chat/completions", {
-      model: this.completionSettings.model,
-      messages: [
-        ...((options.systemPrompt ?? this.completionSettings.systemPrompt)
-          ? [
-              {
-                role: "system" as const,
-                content:
-                  options.systemPrompt ?? this.completionSettings.systemPrompt,
-              },
-            ]
-          : []),
-        { role: "user", content: prompt },
-      ],
-      temperature: options.temperature ?? this.completionSettings.temperature,
-      top_p: options.topP ?? this.completionSettings.topP,
-    });
-
-    return {
-      content: completion.choices[0].message.content || "",
-      promptTokens: completion.usage?.prompt_tokens || 0,
-      completionTokens: completion.usage?.completion_tokens || 0,
-    };
-  }
-
-  private async openAiRequest<T>(path: string, body: unknown): Promise<T> {
-    const response = await fetch(`https://api.openai.com/v1${path}`, {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${this.apiKey}`,
-        "Content-Type": "application/json",
+    const completion = await this.openAiRequest<ChatCompletionResponse>(
+      "/chat/completions",
+      {
+        model: this.completionSettings.model,
+        messages: [
+          ...((options.systemPrompt ?? this.completionSettings.systemPrompt)
+            ? [
+                {
+                  role: "system" as const,
+                  content:
+                    options.systemPrompt ?? this.completionSettings.systemPrompt,
+                },
+              ]
+            : []),
+          { role: "user", content: prompt },
+        ],
+        temperature: options.temperature ?? this.completionSettings.temperature,
+        top_p: options.topP ?? this.completionSettings.topP,
       },
-      body: JSON.stringify(body),
-    });
+      this.chatTimeoutMs,
+    );
 
-    if (!response.ok) {
-      throw new Error(
-        `OpenAI API request failed: ${response.status} ${response.statusText}`,
+    const choice = completion.choices?.[0];
+    if (!choice) {
+      throw new LlmProviderException(
+        "OpenAI returned no completion choices",
+        "openai",
+      );
+    }
+    const content = choice.message?.content;
+    if (typeof content !== "string") {
+      throw new LlmProviderException(
+        "OpenAI returned invalid completion content",
+        "openai",
       );
     }
 
-    return response.json() as Promise<T>;
+    return {
+      content,
+      promptTokens: completion.usage?.prompt_tokens ?? 0,
+      completionTokens: completion.usage?.completion_tokens ?? 0,
+    };
+  }
+
+  private getTimeout(key: string, defaultValue: number): number {
+    const timeout = Number(this.configService.get<string | number>(key, defaultValue));
+    if (!Number.isFinite(timeout) || timeout <= 0) {
+      throw new Error(`${key} must be a positive number`);
+    }
+    return timeout;
+  }
+
+  private async openAiRequest<T>(
+    path: string,
+    body: Record<string, unknown>,
+    timeoutMs: number,
+  ): Promise<T> {
+    let response: Response;
+    try {
+      response = await fetch(`https://api.openai.com/v1${path}`, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${this.apiKey}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify(body),
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Network request failed";
+      throw new LlmProviderException(
+        `OpenAI network request failed: ${message}`,
+        "openai",
+        undefined,
+        true,
+      );
+    }
+
+    if (!response.ok) {
+      let errorText: string;
+      try {
+        errorText = await response.text();
+      } catch {
+        errorText = response.statusText;
+      }
+      throw new LlmProviderException(
+        `OpenAI API request failed with status ${response.status}: ${errorText}`,
+        "openai",
+        response.status,
+        response.status === 429 || response.status >= 500,
+      );
+    }
+
+    try {
+      return (await response.json()) as T;
+    } catch {
+      throw new LlmProviderException(
+        "OpenAI returned an invalid JSON response",
+        "openai",
+        response.status,
+      );
+    }
   }
 }

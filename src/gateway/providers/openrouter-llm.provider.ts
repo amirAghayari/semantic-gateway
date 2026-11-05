@@ -1,49 +1,72 @@
 import { Injectable } from "@nestjs/common";
-import { ILLMProvider } from "../interfaces/llm-provider.interface";
-import { getCompletionSettings } from "../gateway-models.config";
 import { ConfigService } from "@nestjs/config";
+import { ILLMProvider } from "../interfaces/llm-provider.interface";
+import { getCompletionSettings, getEmbeddingModel } from "../gateway-models.config.js";
+import { LlmProviderException } from "../errors/llm-provider.exception.js";
+
+type EmbeddingResponse = {
+  data?: Array<{ embedding?: unknown }>;
+};
+
+type ChatCompletionResponse = {
+  choices?: Array<{ message?: { content?: unknown } }>;
+  usage?: { prompt_tokens?: number; completion_tokens?: number };
+};
 
 @Injectable()
 export class OpenRouterLlmProvider implements ILLMProvider {
   private readonly apiKey: string;
+  private readonly baseUrl: string;
   private readonly siteUrl: string;
   private readonly siteName: string;
   private readonly embeddingModel: string;
   private readonly completionSettings: ReturnType<typeof getCompletionSettings>;
+  private readonly embeddingTimeoutMs: number;
+  private readonly chatTimeoutMs: number;
 
   constructor(private readonly configService: ConfigService) {
-    const apiKey = this.configService.get("OPENROUTER_API_KEY");
-
+    const apiKey = this.configService.get<string>("OPENROUTER_API_KEY");
     if (!apiKey) {
-      throw new Error(
-        "OPENROUTER_API_KEY is not set. Please set it in your environment variables.",
-      );
+      throw new Error("OPENROUTER_API_KEY is not set");
     }
 
     this.apiKey = apiKey;
-    this.siteUrl = this.configService.get(
-      "OPENROUTER_SITE_URL",
-      "https://openrouter.ai",
-    );
-    this.siteName = this.configService.get(
-      "OPENROUTER_SITE_NAME",
-      "openrouter",
-    );
-    this.embeddingModel = this.configService.get(
-      "OPENROUTER_EMBEDDING_MODEL",
-      "text-embedding-3-small",
-    );
+    this.baseUrl = this.configService
+      .get<string>("OPENROUTER_BASE_URL", "https://openrouter.ai/api/v1")
+      .replace(/\/+$/, "");
+    this.siteUrl = this.configService.get<string>("OPENROUTER_SITE_URL", "").trim();
+    this.siteName = this.configService.get<string>("OPENROUTER_SITE_NAME", "openrouter");
+    this.embeddingModel = getEmbeddingModel(this.configService);
+    this.embeddingTimeoutMs = this.getTimeout("OPENROUTER_EMBEDDING_TIMEOUT_MS", 30_000);
+    this.chatTimeoutMs = this.getTimeout("OPENROUTER_CHAT_TIMEOUT_MS", 60_000);
     this.completionSettings = getCompletionSettings(this.configService);
   }
 
   async generateEmbedding(text: string): Promise<number[]> {
-    const response = await this.openRouterRequest<{
-      data: Array<{ embedding: number[] }>;
-    }>("/embeddings", {
-      model: this.embeddingModel || "text-embedding-3-small",
-      input: text.trim().replace(/\n/g, " "),
-    });
-    return response.data[0].embedding;
+    const response = await this.openRouterRequest<EmbeddingResponse>(
+      "/embeddings",
+      {
+        model: this.embeddingModel,
+        input: text.trim().replace(/\n/g, " "),
+      },
+      this.embeddingTimeoutMs,
+    );
+
+    const embedding = response.data?.[0]?.embedding;
+    if (
+      !Array.isArray(embedding) ||
+      embedding.length === 0 ||
+      !embedding.every(
+        (value): value is number =>
+          typeof value === "number" && Number.isFinite(value),
+      )
+    ) {
+      throw new LlmProviderException(
+        "OpenRouter returned an invalid embedding response",
+        "openrouter",
+      );
+    }
+    return embedding;
   }
 
   async chatCompletion(
@@ -58,56 +81,107 @@ export class OpenRouterLlmProvider implements ILLMProvider {
     promptTokens: number;
     completionTokens: number;
   }> {
-    const completion = await this.openRouterRequest<{
-      choices: Array<{ message: { content: string | null } }>;
-      usage?: { prompt_tokens?: number; completion_tokens?: number };
-    }>("/chat/completions", {
-      model: this.completionSettings.model,
-      messages: [
-        ...((options.systemPrompt ?? this.completionSettings.systemPrompt)
-          ? [
-              {
-                role: "system" as const,
-                content:
-                  options.systemPrompt ?? this.completionSettings.systemPrompt,
-              },
-            ]
-          : []),
-        { role: "user", content: prompt },
-      ],
-      temperature: options.temperature ?? this.completionSettings.temperature,
-      top_p: options.topP ?? this.completionSettings.topP,
-    });
+    const completion = await this.openRouterRequest<ChatCompletionResponse>(
+      "/chat/completions",
+      {
+        model: this.completionSettings.model,
+        messages: [
+          ...((options.systemPrompt ?? this.completionSettings.systemPrompt)
+            ? [
+                {
+                  role: "system" as const,
+                  content:
+                    options.systemPrompt ?? this.completionSettings.systemPrompt,
+                },
+              ]
+            : []),
+          { role: "user", content: prompt },
+        ],
+        temperature: options.temperature ?? this.completionSettings.temperature,
+        top_p: options.topP ?? this.completionSettings.topP,
+      },
+      this.chatTimeoutMs,
+    );
+
+    const choice = completion.choices?.[0];
+    if (!choice) {
+      throw new LlmProviderException(
+        "OpenRouter returned no completion choices",
+        "openrouter",
+      );
+    }
+    const content = choice.message?.content;
+    if (typeof content !== "string") {
+      throw new LlmProviderException(
+        "OpenRouter returned invalid completion content",
+        "openrouter",
+      );
+    }
 
     return {
-      content: completion.choices[0].message.content || "",
-      promptTokens: completion.usage?.prompt_tokens || 0,
-      completionTokens: completion.usage?.completion_tokens || 0,
+      content,
+      promptTokens: completion.usage?.prompt_tokens ?? 0,
+      completionTokens: completion.usage?.completion_tokens ?? 0,
     };
+  }
+
+  private getTimeout(key: string, defaultValue: number): number {
+    const timeout = Number(this.configService.get<string | number>(key, defaultValue));
+    if (!Number.isFinite(timeout) || timeout <= 0) {
+      throw new Error(`${key} must be a positive number`);
+    }
+    return timeout;
   }
 
   private async openRouterRequest<T>(
     endpoint: string,
-    body: Record<string, any>,
+    body: Record<string, unknown>,
+    timeoutMs: number,
   ): Promise<T> {
-    const response = await fetch(`${this.siteUrl}/v1/${endpoint}`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${this.apiKey}`,
-        "X-Title": this.siteName,
-      },
-      body: JSON.stringify(body),
-    });
+    const headers: Record<string, string> = {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${this.apiKey}`,
+      "X-OpenRouter-Title": this.siteName,
+    };
+    if (this.siteUrl) headers["HTTP-Referer"] = this.siteUrl;
+
+    let response: Response;
+    try {
+      response = await fetch(`${this.baseUrl}${endpoint}`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify(body),
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Network request failed";
+      throw new LlmProviderException(`OpenRouter network request failed: ${message}`, "openrouter", undefined, true);
+    }
 
     if (!response.ok) {
-      const errorText = await response.text();
-      throw new Error(
+      let errorText: string;
+      try {
+        errorText = await response.text();
+      } catch {
+        errorText = response.statusText;
+      }
+      const retryable = response.status === 429 || response.status >= 500;
+      throw new LlmProviderException(
         `OpenRouter API request failed with status ${response.status}: ${errorText}`,
+        "openrouter",
+        response.status,
+        retryable,
       );
     }
 
-    const data = (await response.json()) as Promise<T>;
-    return data;
+    try {
+      return (await response.json()) as T;
+    } catch {
+      throw new LlmProviderException(
+        "OpenRouter returned an invalid JSON response",
+        "openrouter",
+        response.status,
+      );
+    }
   }
 }

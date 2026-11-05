@@ -9,12 +9,26 @@ export interface CompletionSettings {
 }
 
 export function getEmbeddingModel(config: ConfigService): string {
+  if (config.get<string>("LLM_PROVIDER", "openai").trim().toLowerCase() === "openrouter") {
+    return (
+      config.get<string>("OPENROUTER_EMBEDDING_MODEL")?.trim() ||
+      "openai/text-embedding-3-small"
+    );
+  }
   return (
     config.get<string>("EMBEDDING_MODEL")?.trim() || "text-embedding-3-small"
   );
 }
 
 export function getCompletionModel(config: ConfigService): string {
+  if (config.get<string>("LLM_PROVIDER", "openai").trim().toLowerCase() === "openrouter") {
+    return (
+      config.get<string>("OPENROUTER_COMPLETION_MODEL")?.trim() ||
+      config.get<string>("OPENAI_COMPLETION_MODEL")?.trim() ||
+      config.get<string>("OPENAI_CHAT_MODEL")?.trim() ||
+      "gpt-4o-mini"
+    );
+  }
   return (
     config.get<string>("OPENAI_COMPLETION_MODEL")?.trim() ||
     config.get<string>("OPENAI_CHAT_MODEL")?.trim() ||
