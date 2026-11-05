@@ -1,0 +1,68 @@
+import {
+  Injectable,
+  OnModuleInit,
+  OnModuleDestroy,
+  Logger,
+} from "@nestjs/common";
+import { ConfigService } from "@nestjs/config";
+import Redis from "ioredis";
+
+@Injectable()
+export class RedisService implements OnModuleInit, OnModuleDestroy {
+  private readonly logger = new Logger(RedisService.name);
+  private client: Redis | null = null;
+  private isEnabled = false;
+
+  constructor(private readonly configService: ConfigService) {
+    const redisUrl = this.configService.get<string>("REDIS_URL");
+    if (redisUrl) {
+      this.client = new Redis(redisUrl, {
+        lazyConnect: true,
+        retryStrategy: (times) => Math.min(times * 100, 2000),
+      });
+      this.isEnabled = true;
+    }
+  }
+
+  async onModuleInit() {
+    if (!this.isEnabled || !this.client) return;
+    try {
+      await this.client.connect();
+      this.logger.log("Successfully connected to Redis Infrastructure");
+    } catch (error) {
+      this.logger.warn(
+        `Failed to connect to Redis: ${error instanceof Error ? error.message : String(error)}. Hot cache bypassed.`,
+      );
+      this.isEnabled = false;
+    }
+  }
+
+  async onModuleDestroy() {
+    if (this.client) {
+      await this.client.quit();
+    }
+  }
+
+  async get(key: string): Promise<string | null> {
+    if (!this.isEnabled || !this.client) return null;
+    try {
+      return await this.client.get(key);
+    } catch (error) {
+      this.logger.warn(
+        `Redis GET error: ${error instanceof Error ? error.message : String(error)}`,
+      );
+      return null;
+    }
+  }
+
+  async set(key: string, value: string, ttlSeconds = 3600): Promise<void> {
+    if (!this.isEnabled || !this.client) return;
+    try {
+      await this.client.set(key, value, "EX", ttlSeconds);
+    } catch (error) {
+      this.logger.warn(
+        `Redis SET error: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
+  }
+}

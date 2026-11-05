@@ -1,5 +1,5 @@
 import { Injectable } from "@nestjs/common";
-import { PrismaService } from "../../prisma/prisma.service";
+import { PrismaService } from "../../infrastructure/prisma/prisma.service";
 import type { IGatewayRepository } from "../interfaces/gateway.repository.interface.js";
 import { fingerprintCacheContext } from "../cache-context.js";
 

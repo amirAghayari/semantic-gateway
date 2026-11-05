@@ -3,13 +3,13 @@ import { APP_FILTER, APP_INTERCEPTOR } from "@nestjs/core";
 import { ConfigModule, ConfigService } from "@nestjs/config";
 import { LoggerModule } from "nestjs-pino";
 import { AppController } from "./app.controller.js";
-import { PrismaModule } from "./prisma/prisma.module.js";
+import { PrismaModule } from "./infrastructure/prisma/prisma.module.js";
 import { RedisModule } from "./redis/redis.module.js";
 import { GatewayModule } from "./gateway/gateway.module.js";
 import { loggerModuleOptions } from "./logger/logger.config.js";
 import { ApiExceptionFilter } from "./common/filters/api-exception.filter.js";
 import { ApiResponseInterceptor } from "./common/interceptors/api-response.interceptor.js";
-import { DataRetentionService } from "./prisma/data-retention.service.js";
+import { DataRetentionService } from "./infrastructure/prisma/data-retention.service.js";
 
 @Module({
   imports: [

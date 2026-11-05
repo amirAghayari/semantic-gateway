@@ -1,7 +1,7 @@
 import { Module } from "@nestjs/common";
 import { GatewayController } from "./gateway.controller";
 import { GatewayService } from "./gateway.service";
-import { PrismaModule } from "../prisma/prisma.module";
+import { PrismaModule } from "../infrastructure/prisma/prisma.module";
 import { GATEWAY_REPOSITORY } from "./interfaces/gateway.repository.interface";
 import { PrismaGatewayRepository } from "./repositories/prisma-gateway.repository";
 import { OpenAiLlmProvider } from "./providers/openai-llm.provider.js";
@@ -9,9 +9,10 @@ import { LLM_PROVIDER } from "./interfaces/llm-provider.interface.js";
 import { ApiKeyGuard } from "./api-key.guard.js";
 import { OpenRouterLlmProvider } from "./providers/openrouter-llm.provider";
 import { ConfigService } from "@nestjs/config";
+import { RedisModule } from "../infrastructure/redis/redis.module";
 
 @Module({
-  imports: [PrismaModule],
+  imports: [PrismaModule, RedisModule],
   controllers: [GatewayController],
   providers: [
     GatewayService,
