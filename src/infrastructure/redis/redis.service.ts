@@ -18,9 +18,21 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
     if (redisUrl) {
       this.client = new Redis(redisUrl, {
         lazyConnect: true,
+        connectTimeout: 1_000,
+        enableOfflineQueue: false,
+        maxRetriesPerRequest: 1,
         retryStrategy: (times) => Math.min(times * 100, 2000),
       });
-      this.isEnabled = true;
+      this.client.on("ready", () => {
+        this.isEnabled = true;
+        this.logger.log("Redis connection is ready");
+      });
+      this.client.on("close", () => {
+        this.isEnabled = false;
+      });
+      this.client.on("error", (error) => {
+        this.logger.warn(`Redis connection error: ${error.message}`);
+      });
     }
   }
 
@@ -28,7 +40,7 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
     if (!this.isEnabled || !this.client) return;
     try {
       await this.client.connect();
-      this.logger.log("Successfully connected to Redis Infrastructure");
+      this.isEnabled = this.client.status === "ready";
     } catch (error) {
       this.logger.warn(
         `Failed to connect to Redis: ${error instanceof Error ? error.message : String(error)}. Hot cache bypassed.`,
@@ -38,13 +50,17 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
   }
 
   async onModuleDestroy() {
-    if (this.client) {
-      await this.client.quit();
+    if (this.client && this.client.status !== "end") {
+      if (this.client.status === "ready") {
+        await this.client.quit();
+      } else {
+        this.client.disconnect();
+      }
     }
   }
 
   async get(key: string): Promise<string | null> {
-    if (!this.isEnabled || !this.client) return null;
+    if (!this.isEnabled || !this.client || this.client.status !== "ready") return null;
     try {
       return await this.client.get(key);
     } catch (error) {
@@ -56,7 +72,8 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
   }
 
   async set(key: string, value: string, ttlSeconds = 3600): Promise<void> {
-    if (!this.isEnabled || !this.client) return;
+    if (!this.isEnabled || !this.client || this.client.status !== "ready") return;
+    if (!Number.isSafeInteger(ttlSeconds) || ttlSeconds <= 0) return;
     try {
       await this.client.set(key, value, "EX", ttlSeconds);
     } catch (error) {

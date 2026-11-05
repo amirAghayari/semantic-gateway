@@ -27,6 +27,7 @@ export function fingerprintCacheContext(context: CacheContext): string {
     embeddingModel: context.embeddingModel,
     completionModel: context.completionModel,
     systemPromptVersion: context.systemPromptVersion,
+    generationParameters: context.generationParameters,
   };
 
   return createHash("sha256")

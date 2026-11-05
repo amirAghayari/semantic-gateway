@@ -22,8 +22,10 @@ import {
 } from "./gateway-models.config.js";
 import type { CacheScope } from "./interfaces/gateway.repository.interface.js";
 import type { GatewayIdentity } from "./api-key.guard.js";
-import type { CacheContext } from "./cache-context.js";
+import { fingerprintCacheContext, type CacheContext } from "./cache-context.js";
 import { LlmProviderException } from "./errors/llm-provider.exception.js";
+import { RedisService } from "../infrastructure/redis/redis.service.js";
+import { createHash } from "crypto";
 
 export interface GatewayResult {
   source: "cache" | "llm";
@@ -44,6 +46,7 @@ export class GatewayService {
     private readonly gatewayRepository: IGatewayRepository,
     @Inject(LLM_PROVIDER)
     private readonly llmProvider: ILLMProvider,
+    private readonly redisService: RedisService,
     configService: ConfigService,
     private readonly logger: PinoLogger,
   ) {
@@ -104,6 +107,40 @@ export class GatewayService {
       },
     };
     const persistedPrompt = this.storePrompts ? normalizedPrompt : null;
+
+    const promptHash = createHash("sha256")
+      .update(normalizedPrompt)
+      .digest("hex");
+    const contextFingerprint = fingerprintCacheContext(cacheContext);
+    const hotCacheKey = `gw:hot:${contextFingerprint}:${promptHash}`;
+
+    const hotCachedResponse = await this.redisService.get(hotCacheKey);
+    if (hotCachedResponse !== null) {
+      const latencyMs = this.elapsedMs(startedAt);
+      this.logger.info({ latencyMs }, "Redis hot cache hit");
+
+      await this.persistBestEffort("hot cache hit log", [
+        [
+          "write request log",
+          () =>
+            this.gatewayRepository.createRequestLog({
+              apiKeyId: identity.apiKeyId,
+              prompt: persistedPrompt,
+              isCacheHit: true,
+              similarity: 1.0,
+              latencyMs,
+            }),
+        ],
+      ]);
+
+      return {
+        source: "cache",
+        similarity: 1.0,
+        response: hotCachedResponse,
+        latencyMs,
+      };
+    }
+
     let stage = "embedding_provider";
 
     try {
@@ -122,6 +159,15 @@ export class GatewayService {
           { cacheId: cached.id, similarity: cached.similarity, latencyMs },
           "Semantic cache hit",
         );
+
+        this.redisService
+          .set(hotCacheKey, cached.response, 3600)
+          .catch((error) => {
+            this.logger.warn(
+              { err: error, cacheId: cached.id, hotCacheKey },
+              "Failed to write to Redis hot cache",
+            );
+          });
 
         await this.persistBestEffort("cache hit", [
           [
@@ -157,6 +203,7 @@ export class GatewayService {
         embedding,
         cacheContext,
         startedAt,
+        hotCacheKey,
       });
     } catch (error) {
       const failure = this.classifyFailure(error, stage);
@@ -212,6 +259,7 @@ export class GatewayService {
     embedding: number[];
     cacheContext: CacheContext;
     startedAt: number;
+    hotCacheKey: string;
   }): Promise<GatewayResult> {
     const completion = await this.llmProvider.chatCompletion(input.prompt, {
       systemPrompt: this.completionSettings.systemPrompt,
@@ -228,6 +276,10 @@ export class GatewayService {
       },
       "LLM response generated",
     );
+
+    this.redisService
+      .set(input.hotCacheKey, completion.content, 3600)
+      .catch(() => {});
 
     await this.persistBestEffort("cache miss", [
       [
