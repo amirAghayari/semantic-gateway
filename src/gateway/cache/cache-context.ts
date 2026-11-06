@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import type { CacheScope } from "./interfaces/gateway.repository.interface.js";
+import type { CacheScope } from "../interfaces/gateway.repository.interface.js";
 
 export interface CacheContext {
   scope: CacheScope;

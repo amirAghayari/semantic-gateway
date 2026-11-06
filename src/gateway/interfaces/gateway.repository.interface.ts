@@ -1,4 +1,4 @@
-import type { CacheContext } from "../cache-context.js";
+import type { CacheContext } from "../cache/cache-context.js";
 
 export type CacheScope =
   | { type: "private"; apiKeyId: string; tenantId: null }

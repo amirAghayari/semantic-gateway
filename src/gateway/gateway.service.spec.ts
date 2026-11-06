@@ -12,6 +12,9 @@ import {
   type ILLMProvider,
 } from "./interfaces/llm-provider.interface";
 import type { GatewayIdentity } from "./api-key.guard";
+import { HOT_CACHE } from "./interfaces/hot-cache.interface.js";
+import { CacheContextService } from "./cache/cache-context.service.js";
+import { RequestLogService } from "./logging/request-log.service.js";
 
 describe("GatewayService", () => {
   let service: GatewayService;
@@ -52,6 +55,12 @@ describe("GatewayService", () => {
         GatewayService,
         { provide: GATEWAY_REPOSITORY, useValue: mockGatewayRepository },
         { provide: LLM_PROVIDER, useValue: mockLlmProvider },
+        {
+          provide: HOT_CACHE,
+          useValue: { get: async () => null, set: async () => undefined },
+        },
+        CacheContextService,
+        RequestLogService,
         {
           provide: ConfigService,
           useValue: {

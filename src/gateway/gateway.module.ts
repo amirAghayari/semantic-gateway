@@ -10,12 +10,20 @@ import { ApiKeyGuard } from "./api-key.guard.js";
 import { OpenRouterLlmProvider } from "./providers/openrouter-llm.provider";
 import { ConfigService } from "@nestjs/config";
 import { RedisModule } from "../infrastructure/redis/redis.module";
+import { HOT_CACHE } from "./interfaces/hot-cache.interface.js";
+import { HotCacheService } from "./cache/hot-cache.service.js";
+import { CacheContextService } from "./cache/cache-context.service.js";
+import { RequestLogService } from "./logging/request-log.service.js";
 
 @Module({
   imports: [PrismaModule, RedisModule],
   controllers: [GatewayController],
   providers: [
     GatewayService,
+    CacheContextService,
+    RequestLogService,
+    HotCacheService,
+    { provide: HOT_CACHE, useExisting: HotCacheService },
     ApiKeyGuard,
     {
       provide: LLM_PROVIDER,

@@ -1,6 +1,5 @@
 import {
   BadRequestException,
-  ForbiddenException,
   HttpException,
   Inject,
   Injectable,
@@ -18,17 +17,17 @@ import {
 import {
   getCompletionSettings,
   getEmbeddingModel,
-  getSystemPromptVersion,
 } from "./gateway-models.config.js";
-import type { CacheScope } from "./interfaces/gateway.repository.interface.js";
 import type { GatewayIdentity } from "./api-key.guard.js";
-import { fingerprintCacheContext, type CacheContext } from "./cache-context.js";
+import type { CacheContext } from "./cache/cache-context.js";
 import { LlmProviderException } from "./errors/llm-provider.exception.js";
-import { RedisService } from "../infrastructure/redis/redis.service.js";
-import { createHash } from "crypto";
+import { HOT_CACHE, type IHotCache } from "./interfaces/hot-cache.interface.js";
+import { CacheContextService } from "./cache/cache-context.service.js";
+import { RequestLogService } from "./logging/request-log.service.js";
 
 export interface GatewayResult {
   source: "cache" | "llm";
+  cacheType: "hot" | "semantic" | null;
   similarity: number | null;
   response: string;
   latencyMs: number;
@@ -46,9 +45,11 @@ export class GatewayService {
     private readonly gatewayRepository: IGatewayRepository,
     @Inject(LLM_PROVIDER)
     private readonly llmProvider: ILLMProvider,
-    private readonly redisService: RedisService,
+    @Inject(HOT_CACHE) private readonly hotCache: IHotCache,
     configService: ConfigService,
     private readonly logger: PinoLogger,
+    private readonly cacheContextService: CacheContextService,
+    private readonly requestLogService: RequestLogService,
   ) {
     this.logger.setContext(GatewayService.name);
 
@@ -93,28 +94,32 @@ export class GatewayService {
     }
 
     const startedAt = performance.now();
-    const scope = this.resolveCacheScope(identity);
-    const cacheContext: CacheContext = {
-      scope,
+    const cacheContext: CacheContext = this.cacheContextService.create({
+      identity,
       embeddingModel: this.embeddingModel,
       completionModel: this.completionSettings.model,
-      systemPromptVersion: getSystemPromptVersion(
-        this.completionSettings.systemPrompt,
-      ),
+      systemPrompt: this.completionSettings.systemPrompt,
       generationParameters: {
         temperature: this.completionSettings.temperature,
         topP: this.completionSettings.topP,
       },
-    };
+    });
     const persistedPrompt = this.storePrompts ? normalizedPrompt : null;
 
-    const promptHash = createHash("sha256")
-      .update(normalizedPrompt)
-      .digest("hex");
-    const contextFingerprint = fingerprintCacheContext(cacheContext);
-    const hotCacheKey = `gw:hot:${contextFingerprint}:${promptHash}`;
+    const hotCacheKey = this.cacheContextService.hotKey(
+      cacheContext,
+      normalizedPrompt,
+    );
 
-    const hotCachedResponse = await this.redisService.get(hotCacheKey);
+    let hotCachedResponse: string | null = null;
+    try {
+      hotCachedResponse = await this.hotCache.get(hotCacheKey);
+    } catch (error) {
+      this.logger.warn(
+        { err: error, hotCacheKey },
+        "Hot cache read failed; continuing without hot cache",
+      );
+    }
     if (hotCachedResponse !== null) {
       const latencyMs = this.elapsedMs(startedAt);
       this.logger.info({ latencyMs }, "Redis hot cache hit");
@@ -123,11 +128,11 @@ export class GatewayService {
         [
           "write request log",
           () =>
-            this.gatewayRepository.createRequestLog({
+            this.requestLogService.write({
               apiKeyId: identity.apiKeyId,
               prompt: persistedPrompt,
               isCacheHit: true,
-              similarity: 1.0,
+              similarity: null,
               latencyMs,
             }),
         ],
@@ -135,7 +140,8 @@ export class GatewayService {
 
       return {
         source: "cache",
-        similarity: 1.0,
+        cacheType: "hot",
+        similarity: null,
         response: hotCachedResponse,
         latencyMs,
       };
@@ -160,14 +166,12 @@ export class GatewayService {
           "Semantic cache hit",
         );
 
-        this.redisService
-          .set(hotCacheKey, cached.response, 3600)
-          .catch((error) => {
-            this.logger.warn(
-              { err: error, cacheId: cached.id, hotCacheKey },
-              "Failed to write to Redis hot cache",
-            );
-          });
+        this.hotCache.set(hotCacheKey, cached.response, 3600).catch((error) => {
+          this.logger.warn(
+            { err: error, cacheId: cached.id, hotCacheKey },
+            "Failed to write to Redis hot cache",
+          );
+        });
 
         await this.persistBestEffort("cache hit", [
           [
@@ -177,7 +181,7 @@ export class GatewayService {
           [
             "write request log",
             () =>
-              this.gatewayRepository.createRequestLog({
+              this.requestLogService.write({
                 apiKeyId: identity.apiKeyId,
                 prompt: persistedPrompt,
                 isCacheHit: true,
@@ -189,6 +193,7 @@ export class GatewayService {
 
         return {
           source: "cache",
+          cacheType: "semantic",
           similarity: cached.similarity,
           response: cached.response,
           latencyMs,
@@ -223,7 +228,7 @@ export class GatewayService {
         [
           "write failure request log",
           () =>
-            this.gatewayRepository.createRequestLog({
+            this.requestLogService.write({
               apiKeyId: identity.apiKeyId,
               prompt: persistedPrompt,
               isCacheHit: false,
@@ -277,9 +282,14 @@ export class GatewayService {
       "LLM response generated",
     );
 
-    this.redisService
+    this.hotCache
       .set(input.hotCacheKey, completion.content, 3600)
-      .catch(() => {});
+      .catch((error) =>
+        this.logger.warn(
+          { err: error, hotCacheKey: input.hotCacheKey },
+          "Hot cache write failed",
+        ),
+      );
 
     await this.persistBestEffort("cache miss", [
       [
@@ -295,7 +305,7 @@ export class GatewayService {
       [
         "write request log",
         () =>
-          this.gatewayRepository.createRequestLog({
+          this.requestLogService.write({
             apiKeyId: input.identity.apiKeyId,
             prompt: input.persistedPrompt,
             isCacheHit: false,
@@ -310,32 +320,11 @@ export class GatewayService {
 
     return {
       source: "llm",
+      cacheType: null,
       similarity: null,
       response: completion.content,
       latencyMs,
     };
-  }
-
-  private resolveCacheScope(identity: GatewayIdentity): CacheScope {
-    switch (identity.cacheScope) {
-      case "private":
-        return {
-          type: "private",
-          apiKeyId: identity.apiKeyId,
-          tenantId: null,
-        };
-      case "tenant":
-        if (!identity.tenantId) {
-          throw new ForbiddenException(
-            "This API key is not assigned to a tenant",
-          );
-        }
-        return { type: "tenant", apiKeyId: null, tenantId: identity.tenantId };
-      case "global":
-        return { type: "global", apiKeyId: null, tenantId: null };
-      default:
-        throw new ForbiddenException("This API key has an invalid cache scope");
-    }
   }
 
   private classifyFailure(
