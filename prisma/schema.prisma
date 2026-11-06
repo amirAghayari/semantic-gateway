@@ -33,6 +33,7 @@ model User {
   emailVerificationTokens EmailVerificationToken[]
   passwordResetTokens   PasswordResetToken[]
   authSessions          AuthSession[]
+  apiKeysCreated        ApiKey[]
 
   @@map("users")
 }
@@ -95,16 +96,22 @@ model AuthSession {
 model ApiKey {
   id String @id @default(uuid())
   keyHash String @unique @map("key_hash")
+  keyPrefix String @default("") @map("key_prefix")
   name String // A human-readable name for the API key
   isActive Boolean @default(true) @map("is_active") // Indicates if the API key is active
   createdAt DateTime @default(now()) @map("created_at") // Timestamp when the API key was created
+  expiresAt DateTime? @map("expires_at")
+  revokedAt DateTime? @map("revoked_at")
   tenantId String? @map("tenant_id")
+  createdByUserId String? @map("created_by_user_id")
   cacheScope String @default("private") @map("cache_scope")
   tenant Tenant? @relation(fields: [tenantId], references: [id], onDelete: SetNull)
+  createdBy User? @relation(fields: [createdByUserId], references: [id], onDelete: SetNull)
 
 // relationships
 logs RequestLog[]
 
+@@index([tenantId, createdAt(sort: Desc)])
 @@map("api_keys")
 }
 

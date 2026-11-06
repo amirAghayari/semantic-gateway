@@ -33,10 +33,21 @@ export class ApiKeyGuard implements CanActivate {
     const keyHash = createHash("sha256").update(providedKey).digest("hex");
     const apiKey = await this.prisma.apiKey.findUnique({
       where: { keyHash },
-      select: { id: true, isActive: true, tenantId: true, cacheScope: true },
+      select: {
+        id: true,
+        isActive: true,
+        tenantId: true,
+        cacheScope: true,
+        expiresAt: true,
+        revokedAt: true,
+      },
     });
 
-    if (!apiKey?.isActive) {
+    if (
+      !apiKey?.isActive ||
+      apiKey.revokedAt !== null ||
+      (apiKey.expiresAt !== null && apiKey.expiresAt <= new Date())
+    ) {
       throw new UnauthorizedException("A valid API key is required");
     }
 

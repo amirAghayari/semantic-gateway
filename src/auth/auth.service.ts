@@ -129,6 +129,18 @@ export class AuthService {
     }
 
     await this.prisma.$transaction(async (transaction) => {
+      const lockedUsers = await transaction.$queryRaw<Array<{ id: string }>>`
+        SELECT id
+        FROM users
+        WHERE id = ${record.userId}
+        FOR UPDATE
+      `;
+      if (lockedUsers.length === 0) {
+        throw new BadRequestException(
+          "Verification token is invalid or expired",
+        );
+      }
+
       const consumed = await transaction.emailVerificationToken.updateMany({
         where: {
           id: record.id,
