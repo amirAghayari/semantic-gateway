@@ -12,6 +12,7 @@ import * as argon2 from "argon2";
 import { JwtService } from "@nestjs/jwt";
 import { PrismaService } from "../infrastructure/prisma/prisma.service.js";
 import { ACCESS_TOKEN_TTL_SECONDS } from "./auth.constants.js";
+import { getAppUrl } from "./get-app-url.js";
 import {
   EMAIL_SENDER,
   type EmailSender,
@@ -46,24 +47,7 @@ export class AuthService {
     private readonly jwt: JwtService,
     config: ConfigService,
   ) {
-    this.appUrl = config.get<string>("APP_URL", "http://localhost:3000");
-    try {
-      const url = new URL(this.appUrl);
-      const isProduction =
-        config.get<string>("NODE_ENV", "development") === "production";
-      if (
-        (url.protocol !== "http:" && url.protocol !== "https:") ||
-        url.username ||
-        url.password ||
-        (isProduction && url.protocol !== "https:")
-      ) {
-        throw new Error();
-      }
-    } catch {
-      throw new Error(
-        "APP_URL must be an absolute HTTP or HTTPS URL (HTTPS is required in production)",
-      );
-    }
+    this.appUrl = getAppUrl(config);
   }
 
   async register(input: {

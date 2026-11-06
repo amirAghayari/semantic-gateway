@@ -3,6 +3,7 @@ import {
   OnModuleInit,
   OnModuleDestroy,
   Logger,
+  ServiceUnavailableException,
 } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import Redis from "ioredis";
@@ -12,6 +13,13 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(RedisService.name);
   private client: Redis | null = null;
   private isEnabled = false;
+  private readonly incrementWithExpiryScript = `
+    local count = redis.call("INCR", KEYS[1])
+    if count == 1 then
+      redis.call("EXPIRE", KEYS[1], ARGV[1])
+    end
+    return { count, redis.call("TTL", KEYS[1]) }
+  `;
 
   constructor(private readonly configService: ConfigService) {
     const redisUrl = this.configService.get<string>("REDIS_URL");
@@ -79,6 +87,51 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
     } catch (error) {
       this.logger.warn(
         `Redis SET error: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
+  }
+
+  async incrementWithExpiry(
+    key: string,
+    ttlSeconds: number,
+  ): Promise<{ count: number; ttlSeconds: number }> {
+    if (!Number.isSafeInteger(ttlSeconds) || ttlSeconds <= 0) {
+      throw new RangeError("ttlSeconds must be a positive safe integer");
+    }
+    if (!this.isEnabled || !this.client || this.client.status !== "ready") {
+      throw new ServiceUnavailableException(
+        "The distributed rate-limit store is unavailable",
+      );
+    }
+
+    try {
+      const result = await this.client.eval(
+        this.incrementWithExpiryScript,
+        1,
+        key,
+        ttlSeconds,
+      );
+      if (!Array.isArray(result) || result.length !== 2) {
+        throw new Error("Unexpected Redis rate-limit response");
+      }
+
+      const [count, remainingTtl] = result.map(Number);
+      if (
+        !Number.isSafeInteger(count) ||
+        !Number.isSafeInteger(remainingTtl) ||
+        count < 1 ||
+        remainingTtl < 0
+      ) {
+        throw new Error("Invalid Redis rate-limit response");
+      }
+
+      return { count, ttlSeconds: remainingTtl };
+    } catch (error) {
+      this.logger.warn(
+        `Redis rate-limit error: ${error instanceof Error ? error.message : String(error)}`,
+      );
+      throw new ServiceUnavailableException(
+        "The distributed rate-limit store is unavailable",
       );
     }
   }

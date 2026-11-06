@@ -94,6 +94,9 @@ describe("AuthService", () => {
       sendVerificationEmail: jest
         .fn<EmailSender["sendVerificationEmail"]>()
         .mockResolvedValue(undefined),
+      sendPasswordResetEmail: jest
+        .fn<EmailSender["sendPasswordResetEmail"]>()
+        .mockResolvedValue(undefined),
     };
     jwt = { signAsync: createMock().mockResolvedValue("access-token") };
     service = new AuthService(
@@ -185,9 +188,7 @@ describe("AuthService", () => {
     expect(transaction.emailVerificationToken.findFirst).toHaveBeenCalledTimes(
       1,
     );
-    expect(
-      transaction.$queryRaw.mock.invocationCallOrder[0],
-    ).toBeLessThan(
+    expect(transaction.$queryRaw.mock.invocationCallOrder[0]).toBeLessThan(
       transaction.emailVerificationToken.findFirst.mock.invocationCallOrder[0],
     );
     expect(transaction.emailVerificationToken.create).toHaveBeenCalledTimes(1);

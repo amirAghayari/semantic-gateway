@@ -7,6 +7,7 @@ import { ConfigService } from "@nestjs/config";
 import nodemailer, { type Transporter } from "nodemailer";
 import type {
   EmailSender,
+  PasswordResetEmail,
   VerificationEmail,
 } from "./interfaces/email-sender.interface.js";
 
@@ -18,11 +19,7 @@ export class SmtpEmailSender implements EmailSender {
   constructor(private readonly config: ConfigService) {}
 
   async sendVerificationEmail(email: VerificationEmail): Promise<void> {
-    const from = this.config.get<string>("SMTP_FROM");
-    if (!from) {
-      throw new ServiceUnavailableException("Email delivery is not configured");
-    }
-
+    const from = this.getFromAddress();
     try {
       await this.getTransporter().sendMail({
         from,
@@ -40,6 +37,32 @@ export class SmtpEmailSender implements EmailSender {
         "Unable to send verification email",
       );
     }
+  }
+
+  async sendPasswordResetEmail(email: PasswordResetEmail): Promise<void> {
+    const from = this.getFromAddress();
+    try {
+      await this.getTransporter().sendMail({
+        from,
+        to: email.to,
+        subject: "Reset your Semantic Gateway password",
+        text: `Use this link to reset your password. It expires in 30 minutes: ${email.resetUrl}`,
+        html: `<p>Use the link below to reset your password. It expires in 30 minutes.</p><p><a href="${this.escapeHtml(email.resetUrl)}">Reset password</a></p>`,
+      });
+    } catch (error) {
+      this.logger.error({ err: error }, "Failed to send password reset email");
+      throw new ServiceUnavailableException(
+        "Unable to send password reset email",
+      );
+    }
+  }
+
+  private getFromAddress(): string {
+    const from = this.config.get<string>("SMTP_FROM");
+    if (!from) {
+      throw new ServiceUnavailableException("Email delivery is not configured");
+    }
+    return from;
   }
 
   private getTransporter(): Transporter {

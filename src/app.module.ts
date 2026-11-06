@@ -11,6 +11,7 @@ import { ApiResponseInterceptor } from "./common/interceptors/api-response.inter
 import { DataRetentionService } from "./infrastructure/prisma/data-retention.service.js";
 import { RedisModule } from "./infrastructure/redis/redis.module.js";
 import { AuthModule } from "./auth/auth.module.js";
+import { ApiKeysModule } from "./api-keys/api-keys.module.js";
 
 @Module({
   imports: [
@@ -22,6 +23,7 @@ import { AuthModule } from "./auth/auth.module.js";
     PrismaModule,
     RedisModule,
     AuthModule,
+    ApiKeysModule,
     GatewayModule,
   ],
   controllers: [AppController],

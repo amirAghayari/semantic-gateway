@@ -24,9 +24,15 @@ import { LoginDto } from "./dtos/login.dto.js";
 import { RegisterDto } from "./dtos/register.dto.js";
 import { VerifyEmailDto } from "./dtos/verify-email.dto.js";
 import { ResendVerificationDto } from "./dtos/resend-verification.dto.js";
+import { RequestPasswordResetDto } from "./dtos/request-password-reset.dto.js";
+import { ConfirmPasswordResetDto } from "./dtos/confirm-password-reset.dto.js";
+import { PasswordRecoveryService } from "./password-recovery.service.js";
+import { AuthRateLimit } from "./auth-rate-limit.decorator.js";
+import { AuthRateLimitGuard } from "./auth-rate-limit.guard.js";
 
 @ApiTags("Authentication")
 @Controller("auth")
+@UseGuards(AuthRateLimitGuard)
 export class AuthController {
   private readonly refreshCookieOptions: {
     httpOnly: true;
@@ -37,6 +43,7 @@ export class AuthController {
 
   constructor(
     private readonly authService: AuthService,
+    private readonly passwordRecoveryService: PasswordRecoveryService,
     config: ConfigService,
   ) {
     this.refreshCookieOptions = {
@@ -48,6 +55,7 @@ export class AuthController {
   }
 
   @Post("login")
+  @AuthRateLimit({ limit: 10, windowSeconds: 15 * 60 })
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: "Authenticate and create a session" })
   async login(
@@ -67,6 +75,7 @@ export class AuthController {
   }
 
   @Post("refresh")
+  @AuthRateLimit({ limit: 30, windowSeconds: 60 })
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: "Rotate the current refresh token" })
   async refresh(
@@ -117,6 +126,7 @@ export class AuthController {
   }
 
   @Post("register")
+  @AuthRateLimit({ limit: 5, windowSeconds: 60 * 60 })
   @HttpCode(HttpStatus.ACCEPTED)
   @ApiOperation({ summary: "Register an account and workspace" })
   @ApiResponse({
@@ -128,6 +138,7 @@ export class AuthController {
   }
 
   @Post("verify-email")
+  @AuthRateLimit({ limit: 10, windowSeconds: 15 * 60 })
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: "Verify an email address" })
   verifyEmail(@Body() body: VerifyEmailDto) {
@@ -135,9 +146,29 @@ export class AuthController {
   }
 
   @Post("resend-verification")
+  @AuthRateLimit({ limit: 3, windowSeconds: 15 * 60 })
   @HttpCode(HttpStatus.ACCEPTED)
   @ApiOperation({ summary: "Request another email verification message" })
   resendVerification(@Body() body: ResendVerificationDto) {
     return this.authService.resendVerification(body.email);
+  }
+
+  @Post("password-reset/request")
+  @AuthRateLimit({ limit: 3, windowSeconds: 15 * 60 })
+  @HttpCode(HttpStatus.ACCEPTED)
+  @ApiOperation({ summary: "Request password reset instructions" })
+  requestPasswordReset(@Body() body: RequestPasswordResetDto) {
+    return this.passwordRecoveryService.requestReset(body.email);
+  }
+
+  @Post("password-reset/confirm")
+  @AuthRateLimit({ limit: 10, windowSeconds: 15 * 60 })
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: "Set a new password with a reset token" })
+  confirmPasswordReset(@Body() body: ConfirmPasswordResetDto) {
+    return this.passwordRecoveryService.confirmReset(
+      body.token,
+      body.newPassword,
+    );
   }
 }

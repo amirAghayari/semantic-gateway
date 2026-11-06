@@ -1,0 +1,123 @@
+import { BadRequestException } from "@nestjs/common";
+import { jest, describe, it, expect, beforeEach } from "@jest/globals";
+import { createHash } from "node:crypto";
+import type { ConfigService } from "@nestjs/config";
+import type { PrismaService } from "../infrastructure/prisma/prisma.service.js";
+import type { EmailSender } from "./interfaces/email-sender.interface.js";
+import { PasswordRecoveryService } from "./password-recovery.service.js";
+
+type Mock = jest.Mock<(...args: any[]) => any>;
+
+const mock = (): Mock => jest.fn<(...args: any[]) => any>();
+
+describe("PasswordRecoveryService", () => {
+  let service: PasswordRecoveryService;
+  let prisma: Record<string, any>;
+  let transaction: Record<string, any>;
+  let emailSender: jest.Mocked<EmailSender>;
+
+  beforeEach(() => {
+    transaction = {
+      $queryRaw: mock().mockResolvedValue([{ id: "user-1" }]),
+      passwordResetToken: {
+        findFirst: mock().mockResolvedValue(null),
+        create: mock().mockResolvedValue({}),
+        updateMany: mock().mockResolvedValue({ count: 1 }),
+      },
+      user: { update: mock().mockResolvedValue({}) },
+      authSession: { updateMany: mock().mockResolvedValue({ count: 1 }) },
+    };
+    prisma = {
+      $transaction: mock().mockImplementation(
+        async (callback: (tx: typeof transaction) => Promise<unknown>) =>
+          callback(transaction),
+      ),
+      user: {
+        findUnique: mock().mockResolvedValue({
+          id: "user-1",
+          emailVerifiedAt: new Date(),
+        }),
+      },
+      passwordResetToken: {
+        findUnique: mock().mockResolvedValue({
+          id: "reset-1",
+          userId: "user-1",
+        }),
+        updateMany: mock().mockResolvedValue({ count: 1 }),
+      },
+    };
+    emailSender = {
+      sendVerificationEmail: jest
+        .fn<EmailSender["sendVerificationEmail"]>()
+        .mockResolvedValue(undefined),
+      sendPasswordResetEmail: jest
+        .fn<EmailSender["sendPasswordResetEmail"]>()
+        .mockResolvedValue(undefined),
+    };
+    service = new PasswordRecoveryService(
+      prisma as unknown as PrismaService,
+      emailSender,
+      {
+        get: (_key: string, defaultValue?: string) =>
+          defaultValue ?? "https://app.example.com",
+      } as ConfigService,
+    );
+  });
+
+  it("returns a generic response without sending mail for unknown accounts", async () => {
+    prisma.user.findUnique.mockResolvedValue(null);
+
+    const result = await service.requestReset("unknown@example.com");
+
+    expect(result.message).toMatch(/If an account exists/);
+    expect(emailSender.sendPasswordResetEmail).not.toHaveBeenCalled();
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+  });
+
+  it("stores only a token hash and sends the raw token in the reset link", async () => {
+    await service.requestReset(" User@Example.com ");
+
+    const created = transaction.passwordResetToken.create.mock.calls[0][0];
+    const email = emailSender.sendPasswordResetEmail.mock.calls[0][0];
+    const rawToken = new URL(email.resetUrl).searchParams.get("token");
+
+    expect(email.to).toBe("user@example.com");
+    expect(rawToken).toBeTruthy();
+    expect(created.data.tokenHash).toBe(
+      createHash("sha256").update(rawToken!).digest("hex"),
+    );
+    expect(created.data.tokenHash).not.toBe(rawToken);
+  });
+
+  it("updates the password, consumes reset tokens, and revokes sessions", async () => {
+    const result = await service.confirmReset(
+      "raw-reset-token",
+      "a-new-password-123",
+    );
+
+    expect(result.message).toMatch(/Please sign in again/);
+    expect(transaction.passwordResetToken.updateMany).toHaveBeenCalledTimes(2);
+    expect(transaction.user.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: "user-1" },
+        data: { passwordHash: expect.any(String) },
+      }),
+    );
+    expect(transaction.authSession.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { userId: "user-1", revokedAt: null },
+        data: { revokedAt: expect.any(Date) },
+      }),
+    );
+  });
+
+  it("rejects a reset token that has already been consumed", async () => {
+    transaction.passwordResetToken.updateMany.mockResolvedValue({ count: 0 });
+
+    await expect(
+      service.confirmReset("raw-reset-token", "a-new-password-123"),
+    ).rejects.toBeInstanceOf(BadRequestException);
+    expect(transaction.user.update).not.toHaveBeenCalled();
+    expect(transaction.authSession.updateMany).not.toHaveBeenCalled();
+  });
+});

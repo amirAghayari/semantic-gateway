@@ -7,8 +7,8 @@ import { AuthController } from "./auth.controller.js";
 import { AuthService } from "./auth.service.js";
 import { EMAIL_SENDER } from "./interfaces/email-sender.interface.js";
 import { SmtpEmailSender } from "./smtp-email.sender.js";
-import { ApiKeyManagementController } from "./api-key-management.controller.js";
-import { ApiKeyManagementService } from "./api-key-management.service.js";
+import { PasswordRecoveryService } from "./password-recovery.service.js";
+import { AuthRateLimitGuard } from "./auth-rate-limit.guard.js";
 
 @Module({
   imports: [
@@ -33,10 +33,11 @@ import { ApiKeyManagementService } from "./api-key-management.service.js";
       },
     }),
   ],
-  controllers: [AuthController, ApiKeyManagementController],
+  controllers: [AuthController],
   providers: [
     AuthService,
-    ApiKeyManagementService,
+    PasswordRecoveryService,
+    AuthRateLimitGuard,
     AuthAccessGuard,
     SmtpEmailSender,
     { provide: EMAIL_SENDER, useExisting: SmtpEmailSender },
