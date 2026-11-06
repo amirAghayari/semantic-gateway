@@ -66,6 +66,8 @@ export class DataRetentionService implements OnModuleInit, OnModuleDestroy {
         logPrompts,
         logs,
         expiredVerificationTokens,
+        expiredPasswordResetTokens,
+        expiredAuthSessions,
       ] = await this.prisma.$transaction([
         this.prisma.semanticCache.deleteMany({
           where: { createdAt: { lt: cacheCutoff } },
@@ -84,6 +86,12 @@ export class DataRetentionService implements OnModuleInit, OnModuleDestroy {
         this.prisma.emailVerificationToken.deleteMany({
           where: { expiresAt: { lt: new Date(now) } },
         }),
+        this.prisma.passwordResetToken.deleteMany({
+          where: { expiresAt: { lt: new Date(now) } },
+        }),
+        this.prisma.authSession.deleteMany({
+          where: { expiresAt: { lt: new Date(now) } },
+        }),
       ]);
 
       if (
@@ -91,7 +99,9 @@ export class DataRetentionService implements OnModuleInit, OnModuleDestroy {
         cachePrompts.count ||
         logPrompts.count ||
         logs.count ||
-        expiredVerificationTokens.count
+        expiredVerificationTokens.count ||
+        expiredPasswordResetTokens.count ||
+        expiredAuthSessions.count
       ) {
         this.logger.info(
           {
@@ -100,6 +110,8 @@ export class DataRetentionService implements OnModuleInit, OnModuleDestroy {
             redactedLogPrompts: logPrompts.count,
             deletedRequestLogs: logs.count,
             deletedExpiredVerificationTokens: expiredVerificationTokens.count,
+            deletedExpiredPasswordResetTokens: expiredPasswordResetTokens.count,
+            deletedExpiredAuthSessions: expiredAuthSessions.count,
           },
           "Expired data retention cleanup completed",
         );
