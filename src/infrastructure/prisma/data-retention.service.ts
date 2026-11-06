@@ -19,7 +19,11 @@ export class DataRetentionService implements OnModuleInit, OnModuleDestroy {
   ) {
     this.logger.setContext(DataRetentionService.name);
     this.cacheRetentionDays = this.readDays(config, "CACHE_RETENTION_DAYS", 30);
-    this.promptRetentionDays = this.readDays(config, "PROMPT_RETENTION_DAYS", 7);
+    this.promptRetentionDays = this.readDays(
+      config,
+      "PROMPT_RETENTION_DAYS",
+      7,
+    );
     this.requestLogRetentionDays = this.readDays(
       config,
       "REQUEST_LOG_RETENTION_DAYS",
@@ -37,7 +41,11 @@ export class DataRetentionService implements OnModuleInit, OnModuleDestroy {
     if (this.timer) clearInterval(this.timer);
   }
 
-  private readDays(config: ConfigService, key: string, fallback: number): number {
+  private readDays(
+    config: ConfigService,
+    key: string,
+    fallback: number,
+  ): number {
     const value = Number(config.get<string | number>(key, fallback));
     if (!Number.isSafeInteger(value) || value < 1) {
       throw new Error(`${key} must be a positive whole number of days`);
@@ -52,8 +60,13 @@ export class DataRetentionService implements OnModuleInit, OnModuleDestroy {
     const logCutoff = new Date(now - this.requestLogRetentionDays * DAY_MS);
 
     try {
-      const [caches, cachePrompts, logPrompts, logs] =
-        await this.prisma.$transaction([
+      const [
+        caches,
+        cachePrompts,
+        logPrompts,
+        logs,
+        expiredVerificationTokens,
+      ] = await this.prisma.$transaction([
         this.prisma.semanticCache.deleteMany({
           where: { createdAt: { lt: cacheCutoff } },
         }),
@@ -68,15 +81,25 @@ export class DataRetentionService implements OnModuleInit, OnModuleDestroy {
         this.prisma.requestLog.deleteMany({
           where: { createdAt: { lt: logCutoff } },
         }),
+        this.prisma.emailVerificationToken.deleteMany({
+          where: { expiresAt: { lt: new Date(now) } },
+        }),
       ]);
 
-      if (caches.count || cachePrompts.count || logPrompts.count || logs.count) {
+      if (
+        caches.count ||
+        cachePrompts.count ||
+        logPrompts.count ||
+        logs.count ||
+        expiredVerificationTokens.count
+      ) {
         this.logger.info(
           {
             deletedCacheEntries: caches.count,
             redactedCachePrompts: cachePrompts.count,
             redactedLogPrompts: logPrompts.count,
             deletedRequestLogs: logs.count,
+            deletedExpiredVerificationTokens: expiredVerificationTokens.count,
           },
           "Expired data retention cleanup completed",
         );

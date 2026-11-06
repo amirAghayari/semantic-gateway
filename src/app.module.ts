@@ -10,6 +10,7 @@ import { ApiExceptionFilter } from "./common/filters/api-exception.filter.js";
 import { ApiResponseInterceptor } from "./common/interceptors/api-response.interceptor.js";
 import { DataRetentionService } from "./infrastructure/prisma/data-retention.service.js";
 import { RedisModule } from "./infrastructure/redis/redis.module.js";
+import { AuthModule } from "./auth/auth.module.js";
 
 @Module({
   imports: [
@@ -20,6 +21,7 @@ import { RedisModule } from "./infrastructure/redis/redis.module.js";
     }),
     PrismaModule,
     RedisModule,
+    AuthModule,
     GatewayModule,
   ],
   controllers: [AppController],

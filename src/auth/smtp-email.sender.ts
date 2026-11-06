@@ -1,0 +1,88 @@
+import {
+  Injectable,
+  Logger,
+  ServiceUnavailableException,
+} from "@nestjs/common";
+import { ConfigService } from "@nestjs/config";
+import nodemailer, { type Transporter } from "nodemailer";
+import type {
+  EmailSender,
+  VerificationEmail,
+} from "./interfaces/email-sender.interface.js";
+
+@Injectable()
+export class SmtpEmailSender implements EmailSender {
+  private readonly logger = new Logger(SmtpEmailSender.name);
+  private transporter?: Transporter;
+
+  constructor(private readonly config: ConfigService) {}
+
+  async sendVerificationEmail(email: VerificationEmail): Promise<void> {
+    const from = this.config.get<string>("SMTP_FROM");
+    if (!from) {
+      throw new ServiceUnavailableException("Email delivery is not configured");
+    }
+
+    try {
+      await this.getTransporter().sendMail({
+        from,
+        to: email.to,
+        subject: "Verify your Semantic Gateway account",
+        text: `Verify your email for ${email.workspaceName}: ${email.verificationUrl}`,
+        html: `<p>Verify your email for ${this.escapeHtml(email.workspaceName)}.</p><p><a href="${this.escapeHtml(email.verificationUrl)}">Verify email</a></p>`,
+      });
+    } catch (error) {
+      this.logger.error(
+        { err: error },
+        "Failed to send account verification email",
+      );
+      throw new ServiceUnavailableException(
+        "Unable to send verification email",
+      );
+    }
+  }
+
+  private getTransporter(): Transporter {
+    if (this.transporter) return this.transporter;
+
+    const host = this.config.get<string>("SMTP_HOST");
+    const port = Number(this.config.get<string | number>("SMTP_PORT", 587));
+    const user = this.config.get<string>("SMTP_USER");
+    const pass = this.config.get<string>("SMTP_PASSWORD");
+    const secureValue = this.config.get<string>("SMTP_SECURE", "false");
+
+    if (
+      !host ||
+      !Number.isInteger(port) ||
+      port < 1 ||
+      port > 65535 ||
+      (secureValue !== "true" && secureValue !== "false") ||
+      Boolean(user) !== Boolean(pass)
+    ) {
+      throw new ServiceUnavailableException(
+        "SMTP delivery configuration is invalid",
+      );
+    }
+
+    this.transporter = nodemailer.createTransport({
+      host,
+      port,
+      secure: secureValue === "true",
+      ...(user && pass ? { auth: { user, pass } } : {}),
+    });
+    return this.transporter;
+  }
+
+  private escapeHtml(value: string): string {
+    return value.replace(/[&<>"']/g, (character) => {
+      const entities: Record<string, string> = {
+        "&": "&amp;",
+        "<": "&lt;",
+        ">": "&gt;",
+        '"': "&quot;",
+        "'": "&#39;",
+      };
+      return entities[character];
+    });
+  }
+}
