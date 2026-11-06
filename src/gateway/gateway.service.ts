@@ -1,8 +1,10 @@
 import {
   BadRequestException,
+  BadGatewayException,
   HttpException,
   Inject,
   Injectable,
+  ServiceUnavailableException,
 } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import { PinoLogger } from "nestjs-pino";
@@ -245,7 +247,7 @@ export class GatewayService {
             }),
         ],
       ]);
-      throw error;
+      throw this.toPublicException(error);
     }
   }
 
@@ -347,7 +349,7 @@ export class GatewayService {
       statusCode = error.getStatus();
     } else if (error instanceof LlmProviderException) {
       category = "provider";
-      statusCode = error.statusCode ?? (error.retryable ? 503 : 502);
+      statusCode = error.retryable ? 503 : 502;
     } else if (error instanceof TypeError) {
       category = "network";
       statusCode = 502;
@@ -366,6 +368,18 @@ export class GatewayService {
       errorType: errorType.slice(0, 100),
       statusCode,
     };
+  }
+
+  private toPublicException(error: unknown): unknown {
+    if (error instanceof HttpException) return error;
+    if (error instanceof LlmProviderException) {
+      return error.retryable
+        ? new ServiceUnavailableException(
+            "LLM provider is temporarily unavailable",
+          )
+        : new BadGatewayException("LLM provider request failed");
+    }
+    return error;
   }
 
   private async persistBestEffort(

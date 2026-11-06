@@ -37,7 +37,7 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
   }
 
   async onModuleInit() {
-    if (!this.isEnabled || !this.client) return;
+    if (!this.client) return;
     try {
       await this.client.connect();
       this.isEnabled = this.client.status === "ready";

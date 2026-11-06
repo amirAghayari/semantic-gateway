@@ -18,7 +18,6 @@ export class PrismaGatewayRepository implements IGatewayRepository {
     const results = await this.prisma.$queryRaw<
       Array<{
         id: string;
-        prompt: string;
         response: string;
         similarity: number;
       }>

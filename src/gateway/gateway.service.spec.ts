@@ -15,6 +15,8 @@ import type { GatewayIdentity } from "./api-key.guard";
 import { HOT_CACHE } from "./interfaces/hot-cache.interface.js";
 import { CacheContextService } from "./cache/cache-context.service.js";
 import { RequestLogService } from "./logging/request-log.service.js";
+import { LlmProviderException } from "./errors/llm-provider.exception.js";
+import { ServiceUnavailableException } from "@nestjs/common";
 
 describe("GatewayService", () => {
   let service: GatewayService;
@@ -91,7 +93,6 @@ describe("GatewayService", () => {
   it("should return cached response on cache HIT", async () => {
     mockGatewayRepository.findSimilarCache.mockResolvedValue({
       id: "cache-1",
-      prompt: "Test prompt",
       response: "Cached response",
       similarity: 0.95,
     });
@@ -122,5 +123,23 @@ describe("GatewayService", () => {
     expect(result.response).toBe("Mocked LLM Response");
     expect(mockLlmProvider.chatCompletion).toHaveBeenCalled();
     expect(mockGatewayRepository.saveToCache).toHaveBeenCalled();
+  });
+
+  it("should return a service-unavailable error for retryable provider failures", async () => {
+    mockLlmProvider.generateEmbedding.mockRejectedValue(
+      new LlmProviderException("Upstream timed out", "openai", undefined, true),
+    );
+
+    await expect(
+      service.processRequest("New prompt", {
+        apiKeyId: "key-1",
+        tenantId: null,
+        cacheScope: "private",
+      }),
+    ).rejects.toBeInstanceOf(ServiceUnavailableException);
+
+    expect(mockGatewayRepository.createRequestLog).toHaveBeenCalledWith(
+      expect.objectContaining({ statusCode: 503 }),
+    );
   });
 });

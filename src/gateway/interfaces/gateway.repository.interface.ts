@@ -12,7 +12,6 @@ export interface IGatewayRepository {
     context: CacheContext,
   ): Promise<{
     id: string;
-    prompt: string;
     response: string;
     similarity: number;
   } | null>;
