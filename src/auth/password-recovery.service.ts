@@ -3,6 +3,7 @@ import { ConfigService } from "@nestjs/config";
 import { createHash, randomBytes } from "node:crypto";
 import * as argon2 from "argon2";
 import { PrismaService } from "../infrastructure/prisma/prisma.service.js";
+import { USER_REPOSITORY, type IUserRepository } from "./interfaces/user.repository.interface.js";
 import { getAppUrl } from "./get-app-url.js";
 import {
   EMAIL_SENDER,
@@ -19,6 +20,7 @@ export class PasswordRecoveryService {
   private readonly appUrl: string;
 
   constructor(
+    @Inject(USER_REPOSITORY) private readonly users: IUserRepository,
     private readonly prisma: PrismaService,
     @Inject(EMAIL_SENDER) private readonly emailSender: EmailSender,
     config: ConfigService,
@@ -28,10 +30,7 @@ export class PasswordRecoveryService {
 
   async requestReset(emailInput: string): Promise<{ message: string }> {
     const email = emailInput.trim().toLowerCase();
-    const user = await this.prisma.user.findUnique({
-      where: { email },
-      select: { id: true, emailVerifiedAt: true },
-    });
+    const user = await this.users.findResetTarget(email);
     if (!user || !user.emailVerifiedAt) {
       return { message: GENERIC_RESET_MESSAGE };
     }

@@ -100,6 +100,19 @@ describe("AuthService", () => {
     };
     jwt = { signAsync: createMock().mockResolvedValue("access-token") };
     service = new AuthService(
+      {
+        register: (data: { email: string; passwordHash: string; workspaceName: string; tokenHash: string; expiresAt: Date }) => prisma.$transaction(async (tx: typeof transaction) => {
+          const user = await tx.user.create({ data, select: { id: true, email: true } });
+          const tenant = await tx.tenant.create({ data: { name: data.workspaceName }, select: { id: true, name: true } });
+          await tx.tenantMembership.create({ data: { userId: user.id, tenantId: tenant.id, role: "OWNER" } });
+          await tx.emailVerificationToken.create({ data: { userId: user.id, tokenHash: data.tokenHash, expiresAt: data.expiresAt } });
+          return { user, tenant };
+        }),
+        findByEmailForVerification: (email: string) => prisma.user.findUnique({ where: { email } }),
+        findCredentials: (email: string) => prisma.user.findUnique({ where: { email } }),
+        findCurrentUser: (id: string) => prisma.user.findUnique({ where: { id } }),
+        findResetTarget: (email: string) => prisma.user.findUnique({ where: { email } }),
+      },
       prisma as unknown as PrismaService,
       emailSender,
       jwt as never,

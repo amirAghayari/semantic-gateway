@@ -55,6 +55,13 @@ describe("PasswordRecoveryService", () => {
         .mockResolvedValue(undefined),
     };
     service = new PasswordRecoveryService(
+      {
+        register: async () => ({ user: { id: "user-1", email: "a@b.com" }, tenant: { id: "tenant-1", name: "Acme" } }),
+        findResetTarget: (email: string) => prisma.user.findUnique({ where: { email } }),
+        findByEmailForVerification: async () => null,
+        findCredentials: async () => null,
+        findCurrentUser: async () => null,
+      },
       prisma as unknown as PrismaService,
       emailSender,
       {

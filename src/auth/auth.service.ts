@@ -6,11 +6,12 @@ import {
   UnauthorizedException,
 } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
-import { MembershipRole, Prisma } from "@prisma/client";
+import { Prisma } from "@prisma/client";
 import { randomBytes, createHash } from "node:crypto";
 import * as argon2 from "argon2";
 import { JwtService } from "@nestjs/jwt";
 import { PrismaService } from "../infrastructure/prisma/prisma.service.js";
+import { USER_REPOSITORY, type IUserRepository } from "./interfaces/user.repository.interface.js";
 import { ACCESS_TOKEN_TTL_SECONDS } from "./auth.constants.js";
 import { getAppUrl } from "./get-app-url.js";
 import {
@@ -42,6 +43,7 @@ export class AuthService {
   private readonly appUrl: string;
 
   constructor(
+    @Inject(USER_REPOSITORY) private readonly users: IUserRepository,
     private readonly prisma: PrismaService,
     @Inject(EMAIL_SENDER) private readonly emailSender: EmailSender,
     private readonly jwt: JwtService,
@@ -64,26 +66,12 @@ export class AuthService {
     const expiresAt = new Date(Date.now() + VERIFICATION_TOKEN_TTL_MS);
 
     try {
-      const created = await this.prisma.$transaction(async (transaction) => {
-        const user = await transaction.user.create({
-          data: { email, passwordHash },
-          select: { id: true, email: true },
-        });
-        const tenant = await transaction.tenant.create({
-          data: { name: input.workspaceName.trim() },
-          select: { id: true, name: true },
-        });
-        await transaction.tenantMembership.create({
-          data: {
-            userId: user.id,
-            tenantId: tenant.id,
-            role: MembershipRole.OWNER,
-          },
-        });
-        await transaction.emailVerificationToken.create({
-          data: { userId: user.id, tokenHash, expiresAt },
-        });
-        return { user, tenant };
+      const created = await this.users.register({
+        email,
+        passwordHash,
+        workspaceName: input.workspaceName.trim(),
+        tokenHash,
+        expiresAt,
       });
 
       await this.sendVerificationEmail(
@@ -154,17 +142,7 @@ export class AuthService {
 
   async resendVerification(emailInput: string): Promise<{ message: string }> {
     const email = emailInput.trim().toLowerCase();
-    const user = await this.prisma.user.findUnique({
-      where: { email },
-      select: {
-        id: true,
-        emailVerifiedAt: true,
-        memberships: {
-          select: { tenant: { select: { name: true } } },
-          take: 1,
-        },
-      },
-    });
+    const user = await this.users.findByEmailForVerification(email);
     if (!user || user.emailVerifiedAt) {
       return { message: GENERIC_VERIFICATION_MESSAGE };
     }
@@ -218,14 +196,7 @@ export class AuthService {
 
   async login(emailInput: string, password: string): Promise<AuthTokenPair> {
     const email = emailInput.trim().toLowerCase();
-    const user = await this.prisma.user.findUnique({
-      where: { email },
-      select: {
-        id: true,
-        passwordHash: true,
-        emailVerifiedAt: true,
-      },
-    });
+    const user = await this.users.findCredentials(email);
 
     const passwordMatches = await argon2.verify(
       user?.passwordHash ?? DUMMY_PASSWORD_HASH,
@@ -318,22 +289,7 @@ export class AuthService {
   }
 
   async getCurrentUser(userId: string) {
-    const user = await this.prisma.user.findUnique({
-      where: { id: userId },
-      select: {
-        id: true,
-        email: true,
-        emailVerifiedAt: true,
-        createdAt: true,
-        memberships: {
-          select: {
-            role: true,
-            tenant: { select: { id: true, name: true } },
-          },
-          orderBy: { createdAt: "asc" },
-        },
-      },
-    });
+    const user = await this.users.findCurrentUser(userId);
     if (!user) throw new UnauthorizedException("User session is invalid");
     return user;
   }
