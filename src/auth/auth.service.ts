@@ -6,12 +6,21 @@ import {
   UnauthorizedException,
 } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
-import { Prisma } from "@prisma/client";
 import { randomBytes, createHash } from "node:crypto";
 import * as argon2 from "argon2";
 import { JwtService } from "@nestjs/jwt";
-import { PrismaService } from "../infrastructure/prisma/prisma.service.js";
-import { USER_REPOSITORY, type IUserRepository } from "./interfaces/user.repository.interface.js";
+import {
+  USER_REPOSITORY,
+  type IUserRepository,
+} from "./interfaces/user.repository.interface.js";
+import {
+  EMAIL_VERIFICATION_REPOSITORY,
+  type IEmailVerificationRepository,
+} from "./interfaces/email-verification.repository.interface.js";
+import {
+  AUTH_SESSION_REPOSITORY,
+  type IAuthSessionRepository,
+} from "./interfaces/auth-session.repository.interface.js";
 import { ACCESS_TOKEN_TTL_SECONDS } from "./auth.constants.js";
 import { getAppUrl } from "./get-app-url.js";
 import {
@@ -44,7 +53,10 @@ export class AuthService {
 
   constructor(
     @Inject(USER_REPOSITORY) private readonly users: IUserRepository,
-    private readonly prisma: PrismaService,
+    @Inject(EMAIL_VERIFICATION_REPOSITORY)
+    private readonly verification: IEmailVerificationRepository,
+    @Inject(AUTH_SESSION_REPOSITORY)
+    private readonly sessions: IAuthSessionRepository,
     @Inject(EMAIL_SENDER) private readonly emailSender: EmailSender,
     private readonly jwt: JwtService,
     config: ConfigService,
@@ -74,11 +86,15 @@ export class AuthService {
         expiresAt,
       });
 
-      await this.sendVerificationEmail(
-        created.user.email,
-        created.tenant.name,
-        rawToken,
-      );
+      try {
+        await this.sendVerificationEmail(
+          created.user.email,
+          created.tenant.name,
+          rawToken,
+        );
+      } catch {
+        await this.verification.invalidate(tokenHash, new Date());
+      }
     } catch (error) {
       if (this.isUniqueEmailViolation(error)) {
         return { message: GENERIC_VERIFICATION_MESSAGE };
@@ -92,50 +108,14 @@ export class AuthService {
   async verifyEmail(token: string): Promise<{ message: string }> {
     const tokenHash = this.hashToken(token);
     const now = new Date();
-    const record = await this.prisma.emailVerificationToken.findUnique({
-      where: { tokenHash },
-      select: { id: true, userId: true },
-    });
+    const record = await this.verification.findToken(tokenHash);
     if (!record) {
       throw new BadRequestException("Verification token is invalid or expired");
     }
 
-    await this.prisma.$transaction(async (transaction) => {
-      const lockedUsers = await transaction.$queryRaw<Array<{ id: string }>>`
-        SELECT id
-        FROM users
-        WHERE id = ${record.userId}
-        FOR UPDATE
-      `;
-      if (lockedUsers.length === 0) {
-        throw new BadRequestException(
-          "Verification token is invalid or expired",
-        );
-      }
-
-      const consumed = await transaction.emailVerificationToken.updateMany({
-        where: {
-          id: record.id,
-          usedAt: null,
-          expiresAt: { gt: now },
-        },
-        data: { usedAt: now },
-      });
-      if (consumed.count !== 1) {
-        throw new BadRequestException(
-          "Verification token is invalid or expired",
-        );
-      }
-
-      await transaction.user.update({
-        where: { id: record.userId, emailVerifiedAt: null },
-        data: { emailVerifiedAt: now },
-      });
-      await transaction.emailVerificationToken.updateMany({
-        where: { userId: record.userId, usedAt: null },
-        data: { usedAt: now },
-      });
-    });
+    if (!(await this.verification.verifyToken(record.id, record.userId, now))) {
+      throw new BadRequestException("Verification token is invalid or expired");
+    }
 
     return { message: "Email verified successfully." };
   }
@@ -150,47 +130,27 @@ export class AuthService {
     const rawToken = this.createToken();
     const tokenHash = this.hashToken(rawToken);
     const now = new Date();
-    const shouldSend = await this.prisma.$transaction(async (transaction) => {
-      const lockedUsers = await transaction.$queryRaw<Array<{ id: string }>>`
-        SELECT id
-        FROM users
-        WHERE id = ${user.id} AND email_verified_at IS NULL
-        FOR UPDATE
-      `;
-      if (lockedUsers.length === 0) return false;
-
-      const recentToken = await transaction.emailVerificationToken.findFirst({
-        where: {
-          userId: user.id,
-          createdAt: { gt: new Date(Date.now() - RESEND_COOLDOWN_MS) },
-        },
-        select: { id: true },
-      });
-      if (recentToken) return false;
-
-      await transaction.emailVerificationToken.updateMany({
-        where: { userId: user.id, usedAt: null },
-        data: { usedAt: now },
-      });
-      await transaction.emailVerificationToken.create({
-        data: {
-          userId: user.id,
-          tokenHash,
-          expiresAt: new Date(now.getTime() + VERIFICATION_TOKEN_TTL_MS),
-        },
-      });
-      return true;
-    });
+    const shouldSend = await this.verification.createResendToken(
+      user.id,
+      tokenHash,
+      now,
+      RESEND_COOLDOWN_MS,
+      VERIFICATION_TOKEN_TTL_MS,
+    );
 
     if (!shouldSend) {
       return { message: GENERIC_VERIFICATION_MESSAGE };
     }
 
-    await this.sendVerificationEmail(
-      email,
-      user.memberships[0]?.tenant.name ?? "your workspace",
-      rawToken,
-    );
+    try {
+      await this.sendVerificationEmail(
+        email,
+        user.memberships[0]?.tenant.name ?? "your workspace",
+        rawToken,
+      );
+    } catch {
+      await this.verification.invalidate(tokenHash, new Date());
+    }
     return { message: GENERIC_VERIFICATION_MESSAGE };
   }
 
@@ -214,17 +174,7 @@ export class AuthService {
 
   async refresh(refreshToken: string): Promise<AuthTokenPair> {
     const currentTokenHash = this.hashToken(refreshToken);
-    const session = await this.prisma.authSession.findUnique({
-      where: { refreshTokenHash: currentTokenHash },
-      select: {
-        id: true,
-        userId: true,
-        tokenFamilyId: true,
-        expiresAt: true,
-        revokedAt: true,
-        user: { select: { emailVerifiedAt: true } },
-      },
-    });
+    const session = await this.sessions.find(currentTokenHash);
     if (!session) {
       throw new UnauthorizedException("Refresh token is invalid");
     }
@@ -243,27 +193,14 @@ export class AuthService {
     const nextTokenHash = this.hashToken(nextRefreshToken);
     const nextExpiresAt = new Date(now.getTime() + REFRESH_TOKEN_TTL_MS);
     const accessToken = await this.createAccessToken(session.userId);
-    const rotated = await this.prisma.$transaction(async (transaction) => {
-      const consumed = await transaction.authSession.updateMany({
-        where: {
-          id: session.id,
-          refreshTokenHash: currentTokenHash,
-          revokedAt: null,
-          expiresAt: { gt: now },
-        },
-        data: { revokedAt: now, lastUsedAt: now },
-      });
-      if (consumed.count !== 1) return false;
-
-      await transaction.authSession.create({
-        data: {
-          userId: session.userId,
-          tokenFamilyId: session.tokenFamilyId,
-          refreshTokenHash: nextTokenHash,
-          expiresAt: nextExpiresAt,
-        },
-      });
-      return true;
+    const rotated = await this.sessions.rotate({
+      id: session.id,
+      userId: session.userId,
+      tokenFamilyId: session.tokenFamilyId,
+      currentHash: currentTokenHash,
+      nextHash: nextTokenHash,
+      now,
+      expiresAt: nextExpiresAt,
     });
 
     if (!rotated) {
@@ -281,10 +218,7 @@ export class AuthService {
     if (!refreshToken) return { message: "Logged out successfully." };
 
     const tokenHash = this.hashToken(refreshToken);
-    await this.prisma.authSession.updateMany({
-      where: { refreshTokenHash: tokenHash, revokedAt: null },
-      data: { revokedAt: new Date() },
-    });
+    await this.sessions.revokeByHash(tokenHash, new Date());
     return { message: "Logged out successfully." };
   }
 
@@ -316,13 +250,11 @@ export class AuthService {
     const refreshToken = this.createToken();
     const now = new Date();
     const accessToken = await this.createAccessToken(userId);
-    await this.prisma.authSession.create({
-      data: {
-        userId,
-        tokenFamilyId: randomBytes(16).toString("hex"),
-        refreshTokenHash: this.hashToken(refreshToken),
-        expiresAt: new Date(now.getTime() + REFRESH_TOKEN_TTL_MS),
-      },
+    await this.sessions.create({
+      userId,
+      tokenFamilyId: randomBytes(16).toString("hex"),
+      refreshTokenHash: this.hashToken(refreshToken),
+      expiresAt: new Date(now.getTime() + REFRESH_TOKEN_TTL_MS),
     });
 
     return {
@@ -345,10 +277,7 @@ export class AuthService {
     tokenFamilyId: string,
     revokedAt: Date,
   ): Promise<void> {
-    await this.prisma.authSession.updateMany({
-      where: { tokenFamilyId, revokedAt: null },
-      data: { revokedAt },
-    });
+    await this.sessions.revokeFamily(tokenFamilyId, revokedAt);
   }
 
   private hashToken(token: string): string {
@@ -357,12 +286,17 @@ export class AuthService {
 
   private isUniqueEmailViolation(error: unknown): boolean {
     if (
-      !(error instanceof Prisma.PrismaClientKnownRequestError) ||
+      !error ||
+      typeof error !== "object" ||
+      !("code" in error) ||
       error.code !== "P2002"
-    ) {
+    )
       return false;
-    }
-    const target = error.meta?.target;
+    const meta =
+      "meta" in error && error.meta && typeof error.meta === "object"
+        ? error.meta
+        : undefined;
+    const target = meta && "target" in meta ? meta.target : undefined;
     return (
       target === "email" || (Array.isArray(target) && target.includes("email"))
     );

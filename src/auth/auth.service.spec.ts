@@ -7,7 +7,6 @@ import { jest, describe, it, expect, beforeEach } from "@jest/globals";
 import { createHash } from "node:crypto";
 import * as argon2 from "argon2";
 import type { ConfigService } from "@nestjs/config";
-import type { PrismaService } from "../infrastructure/prisma/prisma.service.js";
 import type { EmailSender } from "./interfaces/email-sender.interface.js";
 import { AuthService } from "./auth.service.js";
 
@@ -30,6 +29,7 @@ describe("AuthService", () => {
     emailVerificationToken: {
       findUnique: TestMock;
       findFirst: TestMock;
+      updateMany: TestMock;
     };
   };
   let transaction: {
@@ -88,6 +88,7 @@ describe("AuthService", () => {
       emailVerificationToken: {
         findUnique: createMock(),
         findFirst: createMock(),
+        updateMany: createMock().mockResolvedValue({ count: 1 }),
       },
     };
     emailSender = {
@@ -101,19 +102,133 @@ describe("AuthService", () => {
     jwt = { signAsync: createMock().mockResolvedValue("access-token") };
     service = new AuthService(
       {
-        register: (data: { email: string; passwordHash: string; workspaceName: string; tokenHash: string; expiresAt: Date }) => prisma.$transaction(async (tx: typeof transaction) => {
-          const user = await tx.user.create({ data, select: { id: true, email: true } });
-          const tenant = await tx.tenant.create({ data: { name: data.workspaceName }, select: { id: true, name: true } });
-          await tx.tenantMembership.create({ data: { userId: user.id, tenantId: tenant.id, role: "OWNER" } });
-          await tx.emailVerificationToken.create({ data: { userId: user.id, tokenHash: data.tokenHash, expiresAt: data.expiresAt } });
-          return { user, tenant };
-        }),
-        findByEmailForVerification: (email: string) => prisma.user.findUnique({ where: { email } }),
-        findCredentials: (email: string) => prisma.user.findUnique({ where: { email } }),
-        findCurrentUser: (id: string) => prisma.user.findUnique({ where: { id } }),
-        findResetTarget: (email: string) => prisma.user.findUnique({ where: { email } }),
+        register: (data: {
+          email: string;
+          passwordHash: string;
+          workspaceName: string;
+          tokenHash: string;
+          expiresAt: Date;
+        }) =>
+          prisma.$transaction(async (tx: typeof transaction) => {
+            const user = await tx.user.create({
+              data,
+              select: { id: true, email: true },
+            });
+            const tenant = await tx.tenant.create({
+              data: { name: data.workspaceName },
+              select: { id: true, name: true },
+            });
+            await tx.tenantMembership.create({
+              data: { userId: user.id, tenantId: tenant.id, role: "OWNER" },
+            });
+            await tx.emailVerificationToken.create({
+              data: {
+                userId: user.id,
+                tokenHash: data.tokenHash,
+                expiresAt: data.expiresAt,
+              },
+            });
+            return { user, tenant };
+          }),
+        findByEmailForVerification: (email: string) =>
+          prisma.user.findUnique({ where: { email } }),
+        findCredentials: (email: string) =>
+          prisma.user.findUnique({ where: { email } }),
+        findCurrentUser: (id: string) =>
+          prisma.user.findUnique({ where: { id } }),
+        findResetTarget: (email: string) =>
+          prisma.user.findUnique({ where: { email } }),
+      } as any,
+      {
+        invalidate: async (hash: string, now: Date) => {
+          await prisma.emailVerificationToken.updateMany({
+            where: { tokenHash: hash },
+            data: { usedAt: now },
+          });
+        },
+        findToken: (hash: string) =>
+          prisma.emailVerificationToken.findUnique({
+            where: { tokenHash: hash },
+          }),
+        verifyToken: async (id: string, userId: string, now: Date) =>
+          prisma.$transaction(async (tx: typeof transaction) => {
+            await tx.$queryRaw`SELECT id FROM users WHERE id = ${userId} FOR UPDATE`;
+            const used = await tx.emailVerificationToken.updateMany({
+              where: { id, usedAt: null, expiresAt: { gt: now } },
+              data: { usedAt: now },
+            });
+            if (used.count !== 1) return false;
+            await tx.user.update({
+              where: { id: userId, emailVerifiedAt: null },
+              data: { emailVerifiedAt: now },
+            });
+            await tx.emailVerificationToken.updateMany({
+              where: { userId, usedAt: null },
+              data: { usedAt: now },
+            });
+            return true;
+          }),
+        createResendToken: async (
+          userId: string,
+          tokenHash: string,
+          now: Date,
+        ) =>
+          prisma.$transaction(async (tx: typeof transaction) => {
+            await tx.$queryRaw`SELECT id FROM users WHERE id = ${userId} FOR UPDATE`;
+            const recent = await tx.emailVerificationToken.findFirst({
+              where: { userId, usedAt: null },
+            });
+            if (recent) return false;
+            await tx.emailVerificationToken.updateMany({
+              where: { userId, usedAt: null },
+              data: { usedAt: now },
+            });
+            await tx.emailVerificationToken.create({
+              data: {
+                userId,
+                tokenHash,
+                expiresAt: new Date(now.getTime() + 86400000),
+              },
+            });
+            return true;
+          }),
       },
-      prisma as unknown as PrismaService,
+      {
+        find: (hash: string) =>
+          prisma.authSession.findUnique({ where: { refreshTokenHash: hash } }),
+        rotate: async (input: any) =>
+          prisma.$transaction(async (tx: typeof transaction) => {
+            const consumed = await tx.authSession.updateMany({
+              where: { id: input.id, revokedAt: null },
+              data: { revokedAt: input.now },
+            });
+            if (consumed.count !== 1) return false;
+            await tx.authSession.create({
+              data: {
+                userId: input.userId,
+                tokenFamilyId: input.tokenFamilyId,
+                refreshTokenHash: input.nextHash,
+                expiresAt: input.expiresAt,
+              },
+            });
+            return true;
+          }),
+        create: async (input: any) => {
+          await prisma.authSession.create({ data: input });
+        },
+        revokeByHash: async (hash: string, now: Date) => {
+          await prisma.authSession.updateMany({
+            where: { refreshTokenHash: hash },
+            data: { revokedAt: now },
+          });
+        },
+        revokeFamily: async (tokenFamilyId: string, now: Date) => {
+          await prisma.authSession.updateMany({
+            where: { tokenFamilyId },
+            data: { revokedAt: now },
+          });
+        },
+      },
       emailSender,
       jwt as never,
       {

@@ -7,21 +7,35 @@ import type { IUserRepository } from "../interfaces/user.repository.interface.js
 export class PrismaUserRepository implements IUserRepository {
   constructor(private readonly prisma: PrismaService) {}
 
-  register(data: { email: string; passwordHash: string; workspaceName: string; tokenHash: string; expiresAt: Date }) {
-    return this.prisma.$transaction(async (transaction) => {
-      const user = await transaction.user.create({
+  register(data: {
+    email: string;
+    passwordHash: string;
+    workspaceName: string;
+    tokenHash: string;
+    expiresAt: Date;
+  }) {
+    return this.prisma.$transaction(async (tx) => {
+      const user = await tx.user.create({
         data: { email: data.email, passwordHash: data.passwordHash },
         select: { id: true, email: true },
       });
-      const tenant = await transaction.tenant.create({
+      const tenant = await tx.tenant.create({
         data: { name: data.workspaceName },
         select: { id: true, name: true },
       });
-      await transaction.tenantMembership.create({
-        data: { userId: user.id, tenantId: tenant.id, role: MembershipRole.OWNER },
+      await tx.tenantMembership.create({
+        data: {
+          userId: user.id,
+          tenantId: tenant.id,
+          role: MembershipRole.OWNER,
+        },
       });
-      await transaction.emailVerificationToken.create({
-        data: { userId: user.id, tokenHash: data.tokenHash, expiresAt: data.expiresAt },
+      await tx.emailVerificationToken.create({
+        data: {
+          userId: user.id,
+          tokenHash: data.tokenHash,
+          expiresAt: data.expiresAt,
+        },
       });
       return { user, tenant };
     });
@@ -33,7 +47,10 @@ export class PrismaUserRepository implements IUserRepository {
       select: {
         id: true,
         emailVerifiedAt: true,
-        memberships: { select: { tenant: { select: { name: true } } }, take: 1 },
+        memberships: {
+          select: { tenant: { select: { name: true } } },
+          take: 1,
+        },
       },
     });
   }

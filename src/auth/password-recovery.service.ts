@@ -2,8 +2,14 @@ import { BadRequestException, Inject, Injectable } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import { createHash, randomBytes } from "node:crypto";
 import * as argon2 from "argon2";
-import { PrismaService } from "../infrastructure/prisma/prisma.service.js";
-import { USER_REPOSITORY, type IUserRepository } from "./interfaces/user.repository.interface.js";
+import {
+  USER_REPOSITORY,
+  type IUserRepository,
+} from "./interfaces/user.repository.interface.js";
+import {
+  PASSWORD_RESET_REPOSITORY,
+  type IPasswordResetRepository,
+} from "./interfaces/password-reset.repository.interface.js";
 import { getAppUrl } from "./get-app-url.js";
 import {
   EMAIL_SENDER,
@@ -21,7 +27,8 @@ export class PasswordRecoveryService {
 
   constructor(
     @Inject(USER_REPOSITORY) private readonly users: IUserRepository,
-    private readonly prisma: PrismaService,
+    @Inject(PASSWORD_RESET_REPOSITORY)
+    private readonly passwordResets: IPasswordResetRepository,
     @Inject(EMAIL_SENDER) private readonly emailSender: EmailSender,
     config: ConfigService,
   ) {
@@ -38,38 +45,13 @@ export class PasswordRecoveryService {
     const rawToken = randomBytes(32).toString("base64url");
     const tokenHash = this.hashToken(rawToken);
     const now = new Date();
-    const shouldSend = await this.prisma.$transaction(async (transaction) => {
-      const lockedUsers = await transaction.$queryRaw<Array<{ id: string }>>`
-        SELECT id
-        FROM users
-        WHERE id = ${user.id} AND email_verified_at IS NOT NULL
-        FOR UPDATE
-      `;
-      if (lockedUsers.length === 0) return false;
-
-      const recentToken = await transaction.passwordResetToken.findFirst({
-        where: {
-          userId: user.id,
-          usedAt: null,
-          createdAt: { gt: new Date(now.getTime() - REQUEST_COOLDOWN_MS) },
-        },
-        select: { id: true },
-      });
-      if (recentToken) return false;
-
-      await transaction.passwordResetToken.updateMany({
-        where: { userId: user.id, usedAt: null },
-        data: { usedAt: now },
-      });
-      await transaction.passwordResetToken.create({
-        data: {
-          userId: user.id,
-          tokenHash,
-          expiresAt: new Date(now.getTime() + RESET_TOKEN_TTL_MS),
-        },
-      });
-      return true;
-    });
+    const shouldSend = await this.passwordResets.request(
+      user.id,
+      tokenHash,
+      now,
+      REQUEST_COOLDOWN_MS,
+      RESET_TOKEN_TTL_MS,
+    );
 
     if (!shouldSend) return { message: GENERIC_RESET_MESSAGE };
 
@@ -81,10 +63,7 @@ export class PasswordRecoveryService {
         resetUrl: resetUrl.toString(),
       });
     } catch (error) {
-      await this.prisma.passwordResetToken.updateMany({
-        where: { tokenHash, usedAt: null },
-        data: { usedAt: new Date() },
-      });
+      await this.passwordResets.invalidate(tokenHash, new Date());
       throw error;
     }
 
@@ -96,10 +75,7 @@ export class PasswordRecoveryService {
     newPassword: string,
   ): Promise<{ message: string }> {
     const tokenHash = this.hashToken(token);
-    const record = await this.prisma.passwordResetToken.findUnique({
-      where: { tokenHash },
-      select: { id: true, userId: true },
-    });
+    const record = await this.passwordResets.findToken(tokenHash);
     if (!record) {
       throw new BadRequestException(
         "Password reset token is invalid or expired",
@@ -110,47 +86,16 @@ export class PasswordRecoveryService {
       type: argon2.argon2id,
     });
     const now = new Date();
-    await this.prisma.$transaction(async (transaction) => {
-      const lockedUsers = await transaction.$queryRaw<Array<{ id: string }>>`
-        SELECT id
-        FROM users
-        WHERE id = ${record.userId} AND email_verified_at IS NOT NULL
-        FOR UPDATE
-      `;
-      if (lockedUsers.length === 0) {
-        throw new BadRequestException(
-          "Password reset token is invalid or expired",
-        );
-      }
-
-      const consumed = await transaction.passwordResetToken.updateMany({
-        where: {
-          id: record.id,
-          userId: record.userId,
-          usedAt: null,
-          expiresAt: { gt: now },
-        },
-        data: { usedAt: now },
-      });
-      if (consumed.count !== 1) {
-        throw new BadRequestException(
-          "Password reset token is invalid or expired",
-        );
-      }
-
-      await transaction.user.update({
-        where: { id: record.userId },
-        data: { passwordHash },
-      });
-      await transaction.authSession.updateMany({
-        where: { userId: record.userId, revokedAt: null },
-        data: { revokedAt: now },
-      });
-      await transaction.passwordResetToken.updateMany({
-        where: { userId: record.userId, usedAt: null },
-        data: { usedAt: now },
-      });
+    const reset = await this.passwordResets.confirm({
+      id: record.id,
+      userId: record.userId,
+      passwordHash,
+      now,
     });
+    if (!reset)
+      throw new BadRequestException(
+        "Password reset token is invalid or expired",
+      );
 
     return { message: "Password reset successfully. Please sign in again." };
   }

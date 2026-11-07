@@ -2,7 +2,6 @@ import { BadRequestException } from "@nestjs/common";
 import { jest, describe, it, expect, beforeEach } from "@jest/globals";
 import { createHash } from "node:crypto";
 import type { ConfigService } from "@nestjs/config";
-import type { PrismaService } from "../infrastructure/prisma/prisma.service.js";
 import type { EmailSender } from "./interfaces/email-sender.interface.js";
 import { PasswordRecoveryService } from "./password-recovery.service.js";
 
@@ -56,13 +55,59 @@ describe("PasswordRecoveryService", () => {
     };
     service = new PasswordRecoveryService(
       {
-        register: async () => ({ user: { id: "user-1", email: "a@b.com" }, tenant: { id: "tenant-1", name: "Acme" } }),
-        findResetTarget: (email: string) => prisma.user.findUnique({ where: { email } }),
+        register: async () => ({
+          user: { id: "user-1", email: "a@b.com" },
+          tenant: { id: "tenant-1", name: "Acme" },
+        }),
+        findResetTarget: (email: string) =>
+          prisma.user.findUnique({ where: { email } }),
         findByEmailForVerification: async () => null,
         findCredentials: async () => null,
         findCurrentUser: async () => null,
+      } as any,
+      {
+        request: async (userId: string, tokenHash: string, now: Date) =>
+          prisma.$transaction(async (tx: typeof transaction) => {
+            await tx.$queryRaw`SELECT id FROM users WHERE id = ${userId} FOR UPDATE`;
+            await tx.passwordResetToken.create({
+              data: {
+                userId,
+                tokenHash,
+                expiresAt: new Date(now.getTime() + 1800000),
+              },
+            });
+            return true;
+          }),
+        findToken: (hash: string) =>
+          prisma.passwordResetToken.findUnique({ where: { tokenHash: hash } }),
+        invalidate: async (hash: string, now: Date) => {
+          await prisma.passwordResetToken.updateMany({
+            where: { tokenHash: hash },
+            data: { usedAt: now },
+          });
+        },
+        confirm: async (input: any) =>
+          prisma.$transaction(async (tx: typeof transaction) => {
+            const used = await tx.passwordResetToken.updateMany({
+              where: { id: input.id, userId: input.userId },
+              data: { usedAt: input.now },
+            });
+            if (used.count !== 1) return false;
+            await tx.user.update({
+              where: { id: input.userId },
+              data: { passwordHash: input.passwordHash },
+            });
+            await tx.authSession.updateMany({
+              where: { userId: input.userId, revokedAt: null },
+              data: { revokedAt: input.now },
+            });
+            await tx.passwordResetToken.updateMany({
+              where: { userId: input.userId, usedAt: null },
+              data: { usedAt: input.now },
+            });
+            return true;
+          }),
       },
-      prisma as unknown as PrismaService,
       emailSender,
       {
         get: (_key: string, defaultValue?: string) =>
