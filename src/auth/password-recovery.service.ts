@@ -1,7 +1,7 @@
 import { BadRequestException, Inject, Injectable } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
-import { createHash, randomBytes } from "node:crypto";
-import * as argon2 from "argon2";
+import { PasswordService } from "./password.service.js";
+import { TokenService } from "./token.service.js";
 import {
   USER_REPOSITORY,
   type IUserRepository,
@@ -29,6 +29,8 @@ export class PasswordRecoveryService {
     @Inject(USER_REPOSITORY) private readonly users: IUserRepository,
     @Inject(PASSWORD_RESET_REPOSITORY)
     private readonly passwordResets: IPasswordResetRepository,
+    private readonly passwords: PasswordService,
+    private readonly tokens: TokenService,
     @Inject(EMAIL_SENDER) private readonly emailSender: EmailSender,
     config: ConfigService,
   ) {
@@ -42,8 +44,7 @@ export class PasswordRecoveryService {
       return { message: GENERIC_RESET_MESSAGE };
     }
 
-    const rawToken = randomBytes(32).toString("base64url");
-    const tokenHash = this.hashToken(rawToken);
+    const { token: rawToken, tokenHash } = this.tokens.generateTokenHash();
     const now = new Date();
     const shouldSend = await this.passwordResets.request(
       user.id,
@@ -74,7 +75,7 @@ export class PasswordRecoveryService {
     token: string,
     newPassword: string,
   ): Promise<{ message: string }> {
-    const tokenHash = this.hashToken(token);
+    const tokenHash = this.tokens.hashToken(token);
     const record = await this.passwordResets.findToken(tokenHash);
     if (!record) {
       throw new BadRequestException(
@@ -82,9 +83,7 @@ export class PasswordRecoveryService {
       );
     }
 
-    const passwordHash = await argon2.hash(newPassword, {
-      type: argon2.argon2id,
-    });
+    const passwordHash = await this.passwords.hash(newPassword);
     const now = new Date();
     const reset = await this.passwordResets.confirm({
       id: record.id,
@@ -98,9 +97,5 @@ export class PasswordRecoveryService {
       );
 
     return { message: "Password reset successfully. Please sign in again." };
-  }
-
-  private hashToken(token: string): string {
-    return createHash("sha256").update(token).digest("hex");
   }
 }

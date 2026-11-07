@@ -6,8 +6,6 @@ import {
   UnauthorizedException,
 } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
-import { randomBytes, createHash } from "node:crypto";
-import * as argon2 from "argon2";
 import { JwtService } from "@nestjs/jwt";
 import {
   USER_REPOSITORY,
@@ -23,6 +21,8 @@ import {
 } from "./interfaces/auth-session.repository.interface.js";
 import { ACCESS_TOKEN_TTL_SECONDS } from "./auth.constants.js";
 import { getAppUrl } from "./get-app-url.js";
+import { PasswordService } from "./password.service.js";
+import { TokenService } from "./token.service.js";
 import {
   EMAIL_SENDER,
   type EmailSender,
@@ -57,6 +57,8 @@ export class AuthService {
     private readonly verification: IEmailVerificationRepository,
     @Inject(AUTH_SESSION_REPOSITORY)
     private readonly sessions: IAuthSessionRepository,
+    private readonly passwords: PasswordService,
+    private readonly tokens: TokenService,
     @Inject(EMAIL_SENDER) private readonly emailSender: EmailSender,
     private readonly jwt: JwtService,
     config: ConfigService,
@@ -70,11 +72,8 @@ export class AuthService {
     workspaceName: string;
   }): Promise<{ message: string }> {
     const email = input.email.trim().toLowerCase();
-    const passwordHash = await argon2.hash(input.password, {
-      type: argon2.argon2id,
-    });
-    const rawToken = this.createToken();
-    const tokenHash = this.hashToken(rawToken);
+    const passwordHash = await this.passwords.hash(input.password);
+    const { token: rawToken, tokenHash } = this.tokens.generateTokenHash();
     const expiresAt = new Date(Date.now() + VERIFICATION_TOKEN_TTL_MS);
 
     try {
@@ -106,7 +105,7 @@ export class AuthService {
   }
 
   async verifyEmail(token: string): Promise<{ message: string }> {
-    const tokenHash = this.hashToken(token);
+    const tokenHash = this.tokens.hashToken(token);
     const now = new Date();
     const record = await this.verification.findToken(tokenHash);
     if (!record) {
@@ -127,8 +126,7 @@ export class AuthService {
       return { message: GENERIC_VERIFICATION_MESSAGE };
     }
 
-    const rawToken = this.createToken();
-    const tokenHash = this.hashToken(rawToken);
+    const { token: rawToken, tokenHash } = this.tokens.generateTokenHash();
     const now = new Date();
     const shouldSend = await this.verification.createResendToken(
       user.id,
@@ -158,7 +156,7 @@ export class AuthService {
     const email = emailInput.trim().toLowerCase();
     const user = await this.users.findCredentials(email);
 
-    const passwordMatches = await argon2.verify(
+    const passwordMatches = await this.passwords.verify(
       user?.passwordHash ?? DUMMY_PASSWORD_HASH,
       password,
     );
@@ -173,7 +171,7 @@ export class AuthService {
   }
 
   async refresh(refreshToken: string): Promise<AuthTokenPair> {
-    const currentTokenHash = this.hashToken(refreshToken);
+    const currentTokenHash = this.tokens.hashToken(refreshToken);
     const session = await this.sessions.find(currentTokenHash);
     if (!session) {
       throw new UnauthorizedException("Refresh token is invalid");
@@ -189,8 +187,8 @@ export class AuthService {
       throw new UnauthorizedException("Refresh token is invalid");
     }
 
-    const nextRefreshToken = this.createToken();
-    const nextTokenHash = this.hashToken(nextRefreshToken);
+    const { token: nextRefreshToken, tokenHash: nextTokenHash } =
+      this.tokens.generateTokenHash();
     const nextExpiresAt = new Date(now.getTime() + REFRESH_TOKEN_TTL_MS);
     const accessToken = await this.createAccessToken(session.userId);
     const rotated = await this.sessions.rotate({
@@ -217,7 +215,7 @@ export class AuthService {
   async logout(refreshToken?: string): Promise<{ message: string }> {
     if (!refreshToken) return { message: "Logged out successfully." };
 
-    const tokenHash = this.hashToken(refreshToken);
+    const tokenHash = this.tokens.hashToken(refreshToken);
     await this.sessions.revokeByHash(tokenHash, new Date());
     return { message: "Logged out successfully." };
   }
@@ -242,18 +240,14 @@ export class AuthService {
     });
   }
 
-  private createToken(): string {
-    return randomBytes(32).toString("base64url");
-  }
-
   private async createSession(userId: string): Promise<AuthTokenPair> {
-    const refreshToken = this.createToken();
+    const { token: refreshToken, tokenHash } = this.tokens.generateTokenHash();
     const now = new Date();
     const accessToken = await this.createAccessToken(userId);
     await this.sessions.create({
       userId,
-      tokenFamilyId: randomBytes(16).toString("hex"),
-      refreshTokenHash: this.hashToken(refreshToken),
+      tokenFamilyId: this.tokens.generateRandomToken(),
+      refreshTokenHash: tokenHash,
       expiresAt: new Date(now.getTime() + REFRESH_TOKEN_TTL_MS),
     });
 
@@ -278,10 +272,6 @@ export class AuthService {
     revokedAt: Date,
   ): Promise<void> {
     await this.sessions.revokeFamily(tokenFamilyId, revokedAt);
-  }
-
-  private hashToken(token: string): string {
-    return createHash("sha256").update(token).digest("hex");
   }
 
   private isUniqueEmailViolation(error: unknown): boolean {

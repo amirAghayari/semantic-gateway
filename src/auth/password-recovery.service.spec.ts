@@ -4,6 +4,8 @@ import { createHash } from "node:crypto";
 import type { ConfigService } from "@nestjs/config";
 import type { EmailSender } from "./interfaces/email-sender.interface.js";
 import { PasswordRecoveryService } from "./password-recovery.service.js";
+import { PasswordService } from "./password.service.js";
+import { TokenService } from "./token.service.js";
 
 type Mock = jest.Mock<(...args: any[]) => any>;
 
@@ -108,6 +110,8 @@ describe("PasswordRecoveryService", () => {
             return true;
           }),
       },
+      new PasswordService(),
+      new TokenService(),
       emailSender,
       {
         get: (_key: string, defaultValue?: string) =>

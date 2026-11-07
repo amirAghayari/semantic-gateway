@@ -18,6 +18,8 @@ import { PrismaAuthSessionRepository } from "./repositories/prisma-auth-session.
 import { AUTH_SESSION_REPOSITORY } from "./interfaces/auth-session.repository.interface.js";
 import { PrismaPasswordResetRepository } from "./repositories/prisma-password-reset.repository.js";
 import { PASSWORD_RESET_REPOSITORY } from "./interfaces/password-reset.repository.interface.js";
+import { PasswordService } from "./password.service.js";
+import { TokenService } from "./token.service.js";
 
 @Module({
   imports: [
@@ -46,6 +48,8 @@ import { PASSWORD_RESET_REPOSITORY } from "./interfaces/password-reset.repositor
   controllers: [AuthController],
   providers: [
     AuthService,
+    PasswordService,
+    TokenService,
     PrismaUserRepository,
     { provide: USER_REPOSITORY, useClass: PrismaUserRepository },
     PrismaEmailVerificationRepository,
