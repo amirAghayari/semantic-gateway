@@ -39,27 +39,46 @@ export class PrismaApiKeyManagementRepository implements IApiKeyManagementReposi
     });
   }
 
-  create(data: {
-    keyHash: string;
-    keyPrefix: string;
-    name: string;
-    cacheScope: "private" | "tenant";
-    tenantId: string;
-    createdByUserId: string;
-    expiresAt: Date | null;
-  }): Promise<ApiKeyListItem> {
-    return this.prisma.apiKey.create({
-      data: {
-        keyHash: data.keyHash,
-        keyPrefix: data.keyPrefix,
-        name: data.name,
-        cacheScope: data.cacheScope,
-        tenantId: data.tenantId,
-        createdByUserId: data.createdByUserId,
-        ...(data.expiresAt ? { expiresAt: data.expiresAt } : {}),
+  create(
+    data: {
+      keyHash: string;
+      keyPrefix: string;
+      name: string;
+      cacheScope: "private" | "tenant";
+      tenantId: string;
+      createdByUserId: string;
+      expiresAt: Date | null;
+    },
+    maxActiveKeys: number,
+    now: Date,
+  ): Promise<ApiKeyListItem | null> {
+    return this.prisma.$transaction(
+      async (tx) => {
+        const activeCount = await tx.apiKey.count({
+          where: {
+            tenantId: data.tenantId,
+            isActive: true,
+            revokedAt: null,
+            OR: [{ expiresAt: null }, { expiresAt: { gt: now } }],
+          },
+        });
+        if (activeCount >= maxActiveKeys) return null;
+
+        return tx.apiKey.create({
+          data: {
+            keyHash: data.keyHash,
+            keyPrefix: data.keyPrefix,
+            name: data.name,
+            cacheScope: data.cacheScope,
+            tenantId: data.tenantId,
+            createdByUserId: data.createdByUserId,
+            ...(data.expiresAt ? { expiresAt: data.expiresAt } : {}),
+          },
+          select: API_KEY_FIELDS,
+        });
       },
-      select: API_KEY_FIELDS,
-    });
+      { isolationLevel: "Serializable" },
+    );
   }
 
   async revoke(

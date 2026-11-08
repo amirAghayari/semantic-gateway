@@ -13,7 +13,13 @@ import {
   UnauthorizedException,
   UseGuards,
 } from "@nestjs/common";
-import { ApiBearerAuth, ApiOperation, ApiTags } from "@nestjs/swagger";
+import {
+  ApiBearerAuth,
+  ApiConflictResponse,
+  ApiOperation,
+  ApiResponse,
+  ApiTags,
+} from "@nestjs/swagger";
 import type { Request, Response } from "express";
 import { AuthAccessGuard } from "../auth/guards/auth-access.guard.js";
 import { ApiKeyManagementService } from "./api-key-management.service.js";
@@ -38,6 +44,17 @@ export class ApiKeyManagementController {
   @Post()
   @HttpCode(HttpStatus.CREATED)
   @ApiOperation({ summary: "Create an API key; the secret is shown once" })
+  @ApiResponse({
+    status: 201,
+    description: "API key created; the secret is returned once.",
+  })
+  @ApiConflictResponse({
+    description: "Workspace has reached its active API key limit.",
+  })
+  @ApiResponse({
+    status: 429,
+    description: "API key creation rate limit reached.",
+  })
   async create(
     @Param("tenantId", ParseUUIDPipe) tenantId: string,
     @Req() request: Request,

@@ -1,6 +1,8 @@
 import { NotFoundException } from "@nestjs/common";
 import { jest, describe, it, expect, beforeEach } from "@jest/globals";
 import { createHash } from "node:crypto";
+import type { ConfigService } from "@nestjs/config";
+import type { RedisService } from "../infrastructure/redis/redis.service.js";
 import { ApiKeyManagementService } from "./api-key-management.service.js";
 
 type TestMock = jest.Mock<(...args: any[]) => any>;
@@ -16,6 +18,7 @@ describe("ApiKeyManagementService", () => {
     revoke: TestMock;
     existsInTenant: TestMock;
   };
+  let redis: { incrementWithExpiry: TestMock };
 
   beforeEach(() => {
     repository = {
@@ -34,7 +37,20 @@ describe("ApiKeyManagementService", () => {
       revoke: createMock().mockResolvedValue(1),
       existsInTenant: createMock().mockResolvedValue(true),
     };
-    service = new ApiKeyManagementService(repository);
+    redis = {
+      incrementWithExpiry: createMock().mockResolvedValue({
+        count: 1,
+        ttlSeconds: 3600,
+      }),
+    };
+    const config = {
+      get: (_name: string, fallback?: string) => fallback,
+    } as unknown as ConfigService;
+    service = new ApiKeyManagementService(
+      repository,
+      redis as unknown as RedisService,
+      config,
+    );
   });
 
   it("returns a generated secret once and stores only its hash", async () => {
@@ -52,6 +68,8 @@ describe("ApiKeyManagementService", () => {
         cacheScope: "private",
         keyHash: createHash("sha256").update(result.key).digest("hex"),
       }),
+      10,
+      expect.any(Date),
     );
     expect(result.apiKey).not.toHaveProperty("keyHash");
   });

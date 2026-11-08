@@ -12,15 +12,19 @@ export interface ApiKeyListItem {
 export interface IApiKeyManagementRepository {
   findMembershipRole(userId: string, tenantId: string): Promise<string | null>;
   listByTenant(tenantId: string): Promise<ApiKeyListItem[]>;
-  create(data: {
-    keyHash: string;
-    keyPrefix: string;
-    name: string;
-    cacheScope: "private" | "tenant";
-    tenantId: string;
-    createdByUserId: string;
-    expiresAt: Date | null;
-  }): Promise<ApiKeyListItem>;
+  create(
+    data: {
+      keyHash: string;
+      keyPrefix: string;
+      name: string;
+      cacheScope: "private" | "tenant";
+      tenantId: string;
+      createdByUserId: string;
+      expiresAt: Date | null;
+    },
+    maxActiveKeys: number,
+    now: Date,
+  ): Promise<ApiKeyListItem | null>;
   revoke(tenantId: string, keyId: string, revokedAt: Date): Promise<number>;
   existsInTenant(tenantId: string, keyId: string): Promise<boolean>;
 }
