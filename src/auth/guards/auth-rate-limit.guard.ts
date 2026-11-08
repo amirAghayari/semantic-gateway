@@ -9,11 +9,11 @@ import {
 import { ConfigService } from "@nestjs/config";
 import { Reflector } from "@nestjs/core";
 import type { Request, Response } from "express";
-import { RedisService } from "../infrastructure/redis/redis.service.js";
+import { RedisService } from "../../infrastructure/redis/redis.service.js";
 import {
   AUTH_RATE_LIMIT_METADATA,
   type AuthRateLimitOptions,
-} from "./auth-rate-limit.decorator.js";
+} from "../decorators/auth-rate-limit.decorator.js";
 
 interface LocalCounter {
   count: number;

@@ -7,19 +7,17 @@ import { Reflector } from "@nestjs/core";
 import { jest, describe, it, expect, beforeEach } from "@jest/globals";
 import type { ConfigService } from "@nestjs/config";
 import type { Request, Response } from "express";
-import type { RedisService } from "../infrastructure/redis/redis.service.js";
-import { AuthRateLimitGuard } from "./auth-rate-limit.guard.js";
 import {
   AUTH_RATE_LIMIT_METADATA,
-  type AuthRateLimitOptions,
-} from "./auth-rate-limit.decorator.js";
+  AuthRateLimitOptions,
+} from "../decorators/auth-rate-limit.decorator";
+import { RedisService } from "../../infrastructure/redis/redis.service";
+import { AuthRateLimitGuard } from "./auth-rate-limit.guard";
 
 describe("AuthRateLimitGuard", () => {
   const handler = () => undefined;
   const policy: AuthRateLimitOptions = { limit: 2, windowSeconds: 60 };
-  const incrementWithExpiry = jest.fn<
-    RedisService["incrementWithExpiry"]
-  >();
+  const incrementWithExpiry = jest.fn<RedisService["incrementWithExpiry"]>();
   const setHeader = jest.fn<Response["setHeader"]>();
   const request = {
     ip: "192.0.2.1",
