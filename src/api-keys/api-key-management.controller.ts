@@ -15,7 +15,7 @@ import {
 } from "@nestjs/common";
 import { ApiBearerAuth, ApiOperation, ApiTags } from "@nestjs/swagger";
 import type { Request, Response } from "express";
-import { AuthAccessGuard } from "../auth/auth-access.guard.js";
+import { AuthAccessGuard } from "../auth/guards/auth-access.guard.js";
 import { ApiKeyManagementService } from "./api-key-management.service.js";
 import { CreateApiKeyDto } from "./dtos/create-api-key.dto.js";
 
