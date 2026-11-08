@@ -2,7 +2,7 @@ import { BadRequestException } from "@nestjs/common";
 import { jest, describe, it, expect, beforeEach } from "@jest/globals";
 import { createHash } from "node:crypto";
 import type { ConfigService } from "@nestjs/config";
-import type { EmailSender } from "./interfaces/email-sender.interface.js";
+import type { EmailSender } from "../interfaces/email-sender.interface.js";
 import { PasswordRecoveryService } from "./password-recovery.service.js";
 import { PasswordService } from "./password.service.js";
 import { TokenService } from "./token.service.js";

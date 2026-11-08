@@ -5,16 +5,16 @@ import { TokenService } from "./token.service.js";
 import {
   USER_REPOSITORY,
   type IUserRepository,
-} from "./interfaces/user.repository.interface.js";
+} from "../interfaces/user.repository.interface.js";
 import {
   PASSWORD_RESET_REPOSITORY,
   type IPasswordResetRepository,
-} from "./interfaces/password-reset.repository.interface.js";
-import { getAppUrl } from "./get-app-url.js";
+} from "../interfaces/password-reset.repository.interface.js";
+import { getAppUrl } from "../get-app-url.js";
 import {
   EMAIL_SENDER,
   type EmailSender,
-} from "./interfaces/email-sender.interface.js";
+} from "../interfaces/email-sender.interface.js";
 
 const RESET_TOKEN_TTL_MS = 30 * 60 * 1000;
 const REQUEST_COOLDOWN_MS = 60 * 1000;

@@ -18,7 +18,7 @@ import {
 } from "@nestjs/swagger";
 import { ConfigService } from "@nestjs/config";
 import type { Request, Response } from "express";
-import { AuthService, REFRESH_TOKEN_TTL_MS } from "./auth.service.js";
+import { AuthService, REFRESH_TOKEN_TTL_MS } from "./services/auth.service.js";
 import {
   getRefreshCookieOptions,
   REFRESH_COOKIE_NAME,
@@ -30,7 +30,7 @@ import { VerifyEmailDto } from "./dtos/verify-email.dto.js";
 import { ResendVerificationDto } from "./dtos/resend-verification.dto.js";
 import { RequestPasswordResetDto } from "./dtos/request-password-reset.dto.js";
 import { ConfirmPasswordResetDto } from "./dtos/confirm-password-reset.dto.js";
-import { PasswordRecoveryService } from "./password-recovery.service.js";
+import { PasswordRecoveryService } from "./services/password-recovery.service.js";
 import { AuthRateLimit } from "./decorators/auth-rate-limit.decorator.js";
 import { AuthRateLimitGuard } from "./guards/auth-rate-limit.guard.js";
 import { AuthAccessGuard } from "./guards/auth-access.guard.js";

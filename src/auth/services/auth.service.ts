@@ -10,23 +10,23 @@ import { JwtService } from "@nestjs/jwt";
 import {
   USER_REPOSITORY,
   type IUserRepository,
-} from "./interfaces/user.repository.interface.js";
+} from "../interfaces/user.repository.interface.js";
 import {
   EMAIL_VERIFICATION_REPOSITORY,
   type IEmailVerificationRepository,
-} from "./interfaces/email-verification.repository.interface.js";
+} from "../interfaces/email-verification.repository.interface.js";
 import {
   AUTH_SESSION_REPOSITORY,
   type IAuthSessionRepository,
-} from "./interfaces/auth-session.repository.interface.js";
-import { ACCESS_TOKEN_TTL_SECONDS } from "./auth.constants.js";
-import { getAppUrl } from "./get-app-url.js";
+} from "../interfaces/auth-session.repository.interface.js";
+import { ACCESS_TOKEN_TTL_SECONDS } from "../auth.constants.js";
+import { getAppUrl } from "../get-app-url.js";
 import { PasswordService } from "./password.service.js";
 import { TokenService } from "./token.service.js";
 import {
   EMAIL_SENDER,
   type EmailSender,
-} from "./interfaces/email-sender.interface.js";
+} from "../interfaces/email-sender.interface.js";
 
 const VERIFICATION_TOKEN_TTL_MS = 24 * 60 * 60 * 1000;
 const RESEND_COOLDOWN_MS = 60 * 1000;
