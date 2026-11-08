@@ -9,8 +9,8 @@ import * as argon2 from "argon2";
 import type { ConfigService } from "@nestjs/config";
 import type { EmailSender } from "../interfaces/email-sender.interface.js";
 import { AuthService } from "./auth.service.js";
-import { PasswordService } from "../password.service.js";
-import { TokenService } from "../token.service.js";
+import { PasswordService } from "./password.service.js";
+import { TokenService } from "./token.service.js";
 
 type TestMock = jest.Mock<(...args: any[]) => any>;
 
