@@ -8,9 +8,7 @@ import {
   Param,
   ParseUUIDPipe,
   Post,
-  Req,
   Res,
-  UnauthorizedException,
   UseGuards,
 } from "@nestjs/common";
 import {
@@ -20,8 +18,12 @@ import {
   ApiResponse,
   ApiTags,
 } from "@nestjs/swagger";
-import type { Request, Response } from "express";
 import { AuthAccessGuard } from "../auth/guards/auth-access.guard.js";
+import {
+  CurrentUser,
+  type AuthenticatedUser,
+} from "../auth/decorators/current-user.decorator.js";
+import type { Response } from "express";
 import { ApiKeyManagementService } from "./api-key-management.service.js";
 import { CreateApiKeyDto } from "./dtos/create-api-key.dto.js";
 
@@ -36,9 +38,9 @@ export class ApiKeyManagementController {
   @ApiOperation({ summary: "List API keys for a workspace" })
   list(
     @Param("tenantId", ParseUUIDPipe) tenantId: string,
-    @Req() request: Request,
+    @CurrentUser() user: AuthenticatedUser,
   ) {
-    return this.apiKeys.list(tenantId, this.getUserId(request));
+    return this.apiKeys.list(tenantId, user.sub);
   }
 
   @Post()
@@ -57,12 +59,12 @@ export class ApiKeyManagementController {
   })
   async create(
     @Param("tenantId", ParseUUIDPipe) tenantId: string,
-    @Req() request: Request,
+    @CurrentUser() user: AuthenticatedUser,
     @Body() body: CreateApiKeyDto,
     @Res({ passthrough: true }) response: Response,
   ) {
     response.setHeader("Cache-Control", "no-store");
-    return this.apiKeys.create(tenantId, this.getUserId(request), body);
+    return this.apiKeys.create(tenantId, user.sub, body);
   }
 
   @Delete(":keyId")
@@ -71,15 +73,8 @@ export class ApiKeyManagementController {
   revoke(
     @Param("tenantId", ParseUUIDPipe) tenantId: string,
     @Param("keyId", ParseUUIDPipe) keyId: string,
-    @Req() request: Request,
+    @CurrentUser() user: AuthenticatedUser,
   ) {
-    return this.apiKeys.revoke(tenantId, keyId, this.getUserId(request));
-  }
-
-  private getUserId(request: Request): string {
-    if (!request.user?.sub) {
-      throw new UnauthorizedException("An authenticated user is required");
-    }
-    return request.user.sub;
+    return this.apiKeys.revoke(tenantId, keyId, user.sub);
   }
 }

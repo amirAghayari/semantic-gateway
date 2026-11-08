@@ -34,6 +34,10 @@ import { PasswordRecoveryService } from "./services/password-recovery.service.js
 import { AuthRateLimit } from "./decorators/auth-rate-limit.decorator.js";
 import { AuthRateLimitGuard } from "./guards/auth-rate-limit.guard.js";
 import { AuthAccessGuard } from "./guards/auth-access.guard.js";
+import {
+  CurrentUser,
+  type AuthenticatedUser,
+} from "./decorators/current-user.decorator.js";
 
 @ApiTags("Authentication")
 @Controller("auth")
@@ -138,11 +142,8 @@ export class AuthController {
     description: "Authenticated user and workspaces.",
   })
   @ApiResponse({ status: 401, description: "Missing or invalid access token." })
-  me(@Req() request: Request) {
-    if (!request.user?.sub) {
-      throw new UnauthorizedException("An authenticated user is required");
-    }
-    return this.authService.getCurrentUser(request.user.sub);
+  me(@CurrentUser() user: AuthenticatedUser) {
+    return this.authService.getCurrentUser(user.sub);
   }
 
   @Post("register")
