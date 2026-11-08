@@ -20,6 +20,11 @@ import { ConfigService } from "@nestjs/config";
 import type { Request, Response } from "express";
 import { AuthAccessGuard } from "./auth-access.guard.js";
 import { AuthService, REFRESH_TOKEN_TTL_MS } from "./auth.service.js";
+import {
+  getRefreshCookieOptions,
+  REFRESH_COOKIE_NAME,
+} from "./config/auth-cookie.config.js";
+import { AuthTokenResponseDto } from "./dtos/auth-token-response.dto.js";
 import { LoginDto } from "./dtos/login.dto.js";
 import { RegisterDto } from "./dtos/register.dto.js";
 import { VerifyEmailDto } from "./dtos/verify-email.dto.js";
@@ -34,36 +39,35 @@ import { AuthRateLimitGuard } from "./auth-rate-limit.guard.js";
 @Controller("auth")
 @UseGuards(AuthRateLimitGuard)
 export class AuthController {
-  private readonly refreshCookieOptions: {
-    httpOnly: true;
-    secure: boolean;
-    sameSite: "strict";
-    path: string;
-  };
+  private readonly refreshCookieOptions: ReturnType<
+    typeof getRefreshCookieOptions
+  >;
 
   constructor(
     private readonly authService: AuthService,
     private readonly passwordRecoveryService: PasswordRecoveryService,
     config: ConfigService,
   ) {
-    this.refreshCookieOptions = {
-      httpOnly: true,
-      secure: config.get<string>("NODE_ENV", "development") === "production",
-      sameSite: "strict",
-      path: "/api/auth",
-    };
+    this.refreshCookieOptions = getRefreshCookieOptions(config);
   }
 
   @Post("login")
   @AuthRateLimit({ limit: 10, windowSeconds: 15 * 60 })
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: "Authenticate and create a session" })
+  @ApiResponse({
+    status: 200,
+    description: "Session created.",
+    type: AuthTokenResponseDto,
+  })
+  @ApiResponse({ status: 401, description: "Invalid email or password." })
+  @ApiResponse({ status: 429, description: "Too many login attempts." })
   async login(
     @Body() body: LoginDto,
     @Res({ passthrough: true }) response: Response,
   ) {
     const tokens = await this.authService.login(body.email, body.password);
-    response.cookie("sg_refresh", tokens.refreshToken, {
+    response.cookie(REFRESH_COOKIE_NAME, tokens.refreshToken, {
       ...this.refreshCookieOptions,
       maxAge: REFRESH_TOKEN_TTL_MS,
     });
@@ -78,17 +82,27 @@ export class AuthController {
   @AuthRateLimit({ limit: 30, windowSeconds: 60 })
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: "Rotate the current refresh token" })
+  @ApiResponse({
+    status: 200,
+    description: "Refresh token rotated.",
+    type: AuthTokenResponseDto,
+  })
+  @ApiResponse({
+    status: 401,
+    description: "Missing, expired, or invalid refresh token.",
+  })
+  @ApiResponse({ status: 429, description: "Too many refresh attempts." })
   async refresh(
     @Req() request: Request,
     @Res({ passthrough: true }) response: Response,
   ) {
-    const refreshToken = request.cookies?.sg_refresh;
+    const refreshToken = request.cookies?.[REFRESH_COOKIE_NAME];
     if (typeof refreshToken !== "string") {
       throw new UnauthorizedException("A valid refresh token is required");
     }
 
     const tokens = await this.authService.refresh(refreshToken);
-    response.cookie("sg_refresh", tokens.refreshToken, {
+    response.cookie(REFRESH_COOKIE_NAME, tokens.refreshToken, {
       ...this.refreshCookieOptions,
       maxAge: REFRESH_TOKEN_TTL_MS,
     });
@@ -102,15 +116,16 @@ export class AuthController {
   @Post("logout")
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: "Revoke the current refresh session" })
+  @ApiResponse({ status: 200, description: "Session revoked." })
   async logout(
     @Req() request: Request,
     @Res({ passthrough: true }) response: Response,
   ) {
-    const refreshToken = request.cookies?.sg_refresh;
+    const refreshToken = request.cookies?.[REFRESH_COOKIE_NAME];
     await this.authService.logout(
       typeof refreshToken === "string" ? refreshToken : undefined,
     );
-    response.clearCookie("sg_refresh", this.refreshCookieOptions);
+    response.clearCookie(REFRESH_COOKIE_NAME, this.refreshCookieOptions);
     return { message: "Logged out successfully." };
   }
 
@@ -118,7 +133,12 @@ export class AuthController {
   @UseGuards(AuthAccessGuard)
   @ApiBearerAuth()
   @ApiOperation({ summary: "Return the authenticated user and workspaces" })
-  me(@Req() request: Request & { user?: { sub: string } }) {
+  @ApiResponse({
+    status: 200,
+    description: "Authenticated user and workspaces.",
+  })
+  @ApiResponse({ status: 401, description: "Missing or invalid access token." })
+  me(@Req() request: Request) {
     if (!request.user?.sub) {
       throw new UnauthorizedException("An authenticated user is required");
     }
@@ -133,6 +153,8 @@ export class AuthController {
     status: 202,
     description: "Registration accepted; verification email may be sent.",
   })
+  @ApiResponse({ status: 400, description: "Invalid registration details." })
+  @ApiResponse({ status: 429, description: "Too many registration attempts." })
   register(@Body() body: RegisterDto) {
     return this.authService.register(body);
   }
@@ -141,6 +163,12 @@ export class AuthController {
   @AuthRateLimit({ limit: 10, windowSeconds: 15 * 60 })
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: "Verify an email address" })
+  @ApiResponse({ status: 200, description: "Email address verified." })
+  @ApiResponse({
+    status: 400,
+    description: "Invalid or expired verification token.",
+  })
+  @ApiResponse({ status: 429, description: "Too many verification attempts." })
   verifyEmail(@Body() body: VerifyEmailDto) {
     return this.authService.verifyEmail(body.token);
   }
@@ -149,6 +177,8 @@ export class AuthController {
   @AuthRateLimit({ limit: 3, windowSeconds: 15 * 60 })
   @HttpCode(HttpStatus.ACCEPTED)
   @ApiOperation({ summary: "Request another email verification message" })
+  @ApiResponse({ status: 202, description: "Request accepted." })
+  @ApiResponse({ status: 429, description: "Too many resend requests." })
   resendVerification(@Body() body: ResendVerificationDto) {
     return this.authService.resendVerification(body.email);
   }
@@ -157,6 +187,11 @@ export class AuthController {
   @AuthRateLimit({ limit: 3, windowSeconds: 15 * 60 })
   @HttpCode(HttpStatus.ACCEPTED)
   @ApiOperation({ summary: "Request password reset instructions" })
+  @ApiResponse({ status: 202, description: "Request accepted." })
+  @ApiResponse({
+    status: 429,
+    description: "Too many password reset requests.",
+  })
   requestPasswordReset(@Body() body: RequestPasswordResetDto) {
     return this.passwordRecoveryService.requestReset(body.email);
   }
@@ -165,6 +200,12 @@ export class AuthController {
   @AuthRateLimit({ limit: 10, windowSeconds: 15 * 60 })
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: "Set a new password with a reset token" })
+  @ApiResponse({ status: 200, description: "Password updated." })
+  @ApiResponse({ status: 400, description: "Invalid or expired reset token." })
+  @ApiResponse({
+    status: 429,
+    description: "Too many password reset attempts.",
+  })
   confirmPasswordReset(@Body() body: ConfirmPasswordResetDto) {
     return this.passwordRecoveryService.confirmReset(
       body.token,

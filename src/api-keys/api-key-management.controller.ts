@@ -19,8 +19,6 @@ import { AuthAccessGuard } from "../auth/auth-access.guard.js";
 import { ApiKeyManagementService } from "./api-key-management.service.js";
 import { CreateApiKeyDto } from "./dtos/create-api-key.dto.js";
 
-type AuthenticatedRequest = Request & { user?: { sub: string } };
-
 @ApiTags("API keys")
 @ApiBearerAuth()
 @UseGuards(AuthAccessGuard)
@@ -32,7 +30,7 @@ export class ApiKeyManagementController {
   @ApiOperation({ summary: "List API keys for a workspace" })
   list(
     @Param("tenantId", ParseUUIDPipe) tenantId: string,
-    @Req() request: AuthenticatedRequest,
+    @Req() request: Request,
   ) {
     return this.apiKeys.list(tenantId, this.getUserId(request));
   }
@@ -42,7 +40,7 @@ export class ApiKeyManagementController {
   @ApiOperation({ summary: "Create an API key; the secret is shown once" })
   async create(
     @Param("tenantId", ParseUUIDPipe) tenantId: string,
-    @Req() request: AuthenticatedRequest,
+    @Req() request: Request,
     @Body() body: CreateApiKeyDto,
     @Res({ passthrough: true }) response: Response,
   ) {
@@ -56,12 +54,12 @@ export class ApiKeyManagementController {
   revoke(
     @Param("tenantId", ParseUUIDPipe) tenantId: string,
     @Param("keyId", ParseUUIDPipe) keyId: string,
-    @Req() request: AuthenticatedRequest,
+    @Req() request: Request,
   ) {
     return this.apiKeys.revoke(tenantId, keyId, this.getUserId(request));
   }
 
-  private getUserId(request: AuthenticatedRequest): string {
+  private getUserId(request: Request): string {
     if (!request.user?.sub) {
       throw new UnauthorizedException("An authenticated user is required");
     }

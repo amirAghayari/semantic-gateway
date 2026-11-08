@@ -5,14 +5,10 @@ import {
   UnauthorizedException,
 } from "@nestjs/common";
 import { JwtService } from "@nestjs/jwt";
+import type { Request } from "express";
 
 interface AccessTokenPayload {
   sub: string;
-}
-
-interface AuthenticatedRequest {
-  headers: Record<string, string | string[] | undefined>;
-  user?: AccessTokenPayload;
 }
 
 @Injectable()
@@ -20,7 +16,7 @@ export class AuthAccessGuard implements CanActivate {
   constructor(private readonly jwt: JwtService) {}
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
-    const request = context.switchToHttp().getRequest<AuthenticatedRequest>();
+    const request = context.switchToHttp().getRequest<Request>();
     const authorization = request.headers.authorization;
     if (typeof authorization !== "string") {
       throw new UnauthorizedException("A valid access token is required");
