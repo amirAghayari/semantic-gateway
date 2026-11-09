@@ -4,7 +4,7 @@ services:
       context: .
       target: development
     # The named node_modules volume can outlive the image and miss newly added dependencies.
-    command: sh -c "npm ci && npm run db:generate && npx nest start --watch"
+    command: sh -c "npm ci && npm run db:generate && npm run db:deploy && npx nest start --watch"
     env_file: .env
     environment:
       DATABASE_URL: postgresql://app:app_dev_password@postgres:5432/semantic_gateway?schema=public
@@ -61,6 +61,14 @@ services:
       interval: 5s
       timeout: 3s
       retries: 10
+
+  mailpit:
+    image: axllent/mailpit:latest
+    container_name: semantic-gateway-mailpit
+    restart: unless-stopped
+    ports:
+      - "1025:1025"
+      - "8025:8025"
 
 volumes:
   postgres_data:

@@ -1,4 +1,5 @@
 FROM node:24-bookworm-slim AS base
+RUN apt-get update && apt-get install -y --no-install-recommends openssl && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 COPY package*.json ./
 
@@ -15,6 +16,7 @@ COPY . .
 RUN npx prisma generate && npm run build
 
 FROM node:24-bookworm-slim AS production
+RUN apt-get update && apt-get install -y --no-install-recommends openssl && rm -rf /var/lib/apt/lists/*
 ENV NODE_ENV=production
 ENV PRISMA_SKIP_POSTINSTALL_GENERATE=true
 WORKDIR /app
