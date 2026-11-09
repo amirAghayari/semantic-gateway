@@ -12,6 +12,7 @@ const API_KEY_FIELDS = {
   cacheScope: true,
   isActive: true,
   createdAt: true,
+  lastUsedAt: true,
   expiresAt: true,
   revokedAt: true,
 } as const;
@@ -44,7 +45,7 @@ export class PrismaApiKeyManagementRepository implements IApiKeyManagementReposi
       keyHash: string;
       keyPrefix: string;
       name: string;
-      cacheScope: "private" | "tenant";
+      cacheScope: "private" | "tenant" | "global";
       tenantId: string;
       createdByUserId: string;
       expiresAt: Date | null;
@@ -52,32 +53,34 @@ export class PrismaApiKeyManagementRepository implements IApiKeyManagementReposi
     maxActiveKeys: number,
     now: Date,
   ): Promise<ApiKeyListItem | null> {
-    return this.prisma.$transaction(
-      async (tx) => {
-        const activeCount = await tx.apiKey.count({
-          where: {
-            tenantId: data.tenantId,
-            isActive: true,
-            revokedAt: null,
-            OR: [{ expiresAt: null }, { expiresAt: { gt: now } }],
-          },
-        });
-        if (activeCount >= maxActiveKeys) return null;
+    return this.retrySerializationFailure(() =>
+      this.prisma.$transaction(
+        async (tx) => {
+          const activeCount = await tx.apiKey.count({
+            where: {
+              tenantId: data.tenantId,
+              isActive: true,
+              revokedAt: null,
+              OR: [{ expiresAt: null }, { expiresAt: { gt: now } }],
+            },
+          });
+          if (activeCount >= maxActiveKeys) return null;
 
-        return tx.apiKey.create({
-          data: {
-            keyHash: data.keyHash,
-            keyPrefix: data.keyPrefix,
-            name: data.name,
-            cacheScope: data.cacheScope,
-            tenantId: data.tenantId,
-            createdByUserId: data.createdByUserId,
-            ...(data.expiresAt ? { expiresAt: data.expiresAt } : {}),
-          },
-          select: API_KEY_FIELDS,
-        });
-      },
-      { isolationLevel: "Serializable" },
+          return tx.apiKey.create({
+            data: {
+              keyHash: data.keyHash,
+              keyPrefix: data.keyPrefix,
+              name: data.name,
+              cacheScope: data.cacheScope,
+              tenantId: data.tenantId,
+              createdByUserId: data.createdByUserId,
+              ...(data.expiresAt ? { expiresAt: data.expiresAt } : {}),
+            },
+            select: API_KEY_FIELDS,
+          });
+        },
+        { isolationLevel: "Serializable" },
+      ),
     );
   }
 
@@ -99,5 +102,43 @@ export class PrismaApiKeyManagementRepository implements IApiKeyManagementReposi
       select: { id: true },
     });
     return record !== null;
+  }
+
+  async findKeyHash(tenantId: string, keyId: string): Promise<string | null> {
+    const record = await this.prisma.apiKey.findFirst({
+      where: { id: keyId, tenantId },
+      select: { keyHash: true },
+    });
+    return record?.keyHash ?? null;
+  }
+
+  private async retrySerializationFailure<T>(
+    operation: () => Promise<T>,
+  ): Promise<T> {
+    const maxAttempts = 3;
+    let lastError: unknown;
+
+    for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+      try {
+        return await operation();
+      } catch (error) {
+        lastError = error;
+        if (!this.isSerializationFailure(error) || attempt === maxAttempts) {
+          throw error;
+        }
+        await new Promise((resolve) => setTimeout(resolve, attempt * 25));
+      }
+    }
+
+    throw lastError;
+  }
+
+  private isSerializationFailure(error: unknown): boolean {
+    return (
+      typeof error === "object" &&
+      error !== null &&
+      "code" in error &&
+      (error as { code?: unknown }).code === "P2034"
+    );
   }
 }

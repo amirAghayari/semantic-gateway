@@ -61,6 +61,7 @@ model EmailVerificationToken {
   user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId, expiresAt])
+  @@index([expiresAt])
   @@map("email_verification_tokens")
 }
 
@@ -74,6 +75,7 @@ model PasswordResetToken {
   user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId, expiresAt])
+  @@index([expiresAt])
   @@map("password_reset_tokens")
 }
 
@@ -90,6 +92,7 @@ model AuthSession {
 
   @@index([userId, revokedAt])
   @@index([tokenFamilyId])
+  @@index([expiresAt])
   @@map("auth_sessions")
 }
 
@@ -100,19 +103,21 @@ model ApiKey {
   name String // A human-readable name for the API key
   isActive Boolean @default(true) @map("is_active") // Indicates if the API key is active
   createdAt DateTime @default(now()) @map("created_at") // Timestamp when the API key was created
+  lastUsedAt DateTime? @map("last_used_at")
   expiresAt DateTime? @map("expires_at")
   revokedAt DateTime? @map("revoked_at")
   tenantId String? @map("tenant_id")
   createdByUserId String? @map("created_by_user_id")
   cacheScope String @default("private") @map("cache_scope")
-  tenant Tenant? @relation(fields: [tenantId], references: [id], onDelete: SetNull)
+  tenant Tenant? @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   createdBy User? @relation(fields: [createdByUserId], references: [id], onDelete: SetNull)
 
-// relationships
-logs RequestLog[]
+  // relationships
+  logs RequestLog[]
+  cacheEntries SemanticCache[]
 
-@@index([tenantId, createdAt(sort: Desc)])
-@@map("api_keys")
+  @@index([tenantId, createdAt(sort: Desc)])
+  @@map("api_keys")
 }
 
 model Tenant {
@@ -120,6 +125,8 @@ model Tenant {
   name String
   apiKeys ApiKey[]
   memberships TenantMembership[]
+  cacheEntries SemanticCache[]
+  requestLogs RequestLog[]
 
   @@map("tenants")
 }
@@ -132,9 +139,10 @@ model Tenant {
 model SemanticCache {
   id String @id @default(uuid())
   prompt String? @db.Text // Stored only when STORE_PROMPTS=true
+  promptHash String? @map("prompt_hash") // SHA-256 of the normalized prompt; safe to store when prompts are disabled
   response String @db.Text // The cached response for the prompt
 
-  embedding Unsupported("vector") 
+  embedding Unsupported("vector(1536)")
 
   embeddingModel String @default("text-embedding-3-small") @map("embedding_model") // Model that produced the stored vector
   cacheScope String @default("private") @map("cache_scope")
@@ -146,11 +154,17 @@ model SemanticCache {
   generationParameters Json @default("{}") @db.JsonB @map("generation_parameters")
   hitCount Int @default(1) @map("hit_count") // The number of times this cached response has been accessed
 
+  apiKey ApiKey? @relation(fields: [apiKeyId], references: [id], onDelete: Cascade)
+  tenant Tenant? @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
   createdAt DateTime @default(now()) @map("created_at") // Timestamp when the cache entry was created
   updatedAt DateTime @updatedAt @map("updated_at") // Timestamp when the cache entry was last updated
 
   @@index([embeddingModel])
   @@index([embeddingModel, cacheScope, tenantId, apiKeyId])
+  @@index([cacheContextHash, embeddingModel, cacheScope, tenantId, apiKeyId], map: "semantic_cache_scope_context_idx")
+  @@index([promptHash], map: "semantic_cache_prompt_hash_idx")
+  @@index([createdAt], map: "semantic_cache_created_at_idx")
   @@map("semantic_cache")
 }
 
@@ -162,15 +176,22 @@ model RequestLog {
   id String @id @default(uuid())
   apiKeyId String? @map("api_key_id") //
   apiKey ApiKey? @relation(fields: [apiKeyId], references: [id] , onDelete: SetNull) // Relation to the ApiKey model
+  tenantId String? @map("tenant_id")
+  tenant Tenant? @relation(fields: [tenantId], references: [id], onDelete: SetNull)
 
   prompt String? @db.Text // Stored only when STORE_PROMPTS=true
+  promptHash String? @map("prompt_hash") // SHA-256 of the normalized prompt, safe when prompts are disabled
   isCacheHit Boolean @default(false) @map("is_cache_hit") // Indicates if the response was served from cache
   similarity Float?
+  cacheId String? @map("cache_id")
   latencyMs Int @map("latency_ms") // The time taken to process the request in milliseconds
 
+  provider String? @map("provider")
   promptTokens Int @map("prompt_tokens") // The number of tokens in the prompt
   completionTokens Int @map("completion_tokens") // The number of tokens in the completion
   completionModel String? @map("completion_model") // Completion model, null on cache hits
+  finishReason String? @map("finish_reason")
+  costUsd Decimal? @db.Decimal(12, 6) @map("cost_usd")
   errorStage String? @map("error_stage")
   errorCode String? @map("error_code")
   errorType String? @map("error_type")
@@ -179,6 +200,9 @@ model RequestLog {
   createdAt DateTime @default(now()) @map("created_at") // Timestamp when the request was logged
 
   @@index([apiKeyId])
+  @@index([apiKeyId, createdAt])
+  @@index([tenantId, createdAt])
+  @@index([promptHash])
   @@index([createdAt])
   @@map("request_logs")
 }

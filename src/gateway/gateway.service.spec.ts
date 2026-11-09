@@ -1,29 +1,33 @@
 import { Test, TestingModule } from "@nestjs/testing";
 import { jest } from "@jest/globals";
-import { GatewayService } from "./gateway.service";
+import { GatewayService } from "./gateway.service.js";
 import {
   GATEWAY_REPOSITORY,
   type IGatewayRepository,
-} from "./interfaces/gateway.repository.interface";
+} from "./interfaces/gateway.repository.interface.js";
 import { ConfigService } from "@nestjs/config";
 import { PinoLogger } from "nestjs-pino";
 import {
   LLM_PROVIDER,
   type ILLMProvider,
-} from "./interfaces/llm-provider.interface";
-import type { GatewayIdentity } from "./api-key.guard";
+} from "./interfaces/llm-provider.interface.js";
+import type { GatewayIdentity } from "./api-key.guard.js";
 import { HOT_CACHE } from "./interfaces/hot-cache.interface.js";
 import { CacheContextService } from "./cache/cache-context.service.js";
+import { EmbeddingCacheService } from "./cache/embedding-cache.service.js";
 import { RequestLogService } from "./logging/request-log.service.js";
 import { LlmProviderException } from "./errors/llm-provider.exception.js";
 import { ServiceUnavailableException } from "@nestjs/common";
 import { GatewayRequestControlService } from "./gateway-request-control.service.js";
 import { GatewayMetricsService } from "./metrics/gateway-metrics.service.js";
+import { ModelPricingService } from "./cost/model-pricing.service.js";
+import { REQUEST_LOG_REPOSITORY } from "./interfaces/request-log.repository.interface.js";
 
 describe("GatewayService", () => {
   let service: GatewayService;
   let mockGatewayRepository: jest.Mocked<IGatewayRepository>;
   let mockLlmProvider: jest.Mocked<ILLMProvider>;
+  let mockRequestLogRepository: { create: jest.Mock };
 
   beforeEach(async () => {
     mockGatewayRepository = {
@@ -33,25 +37,28 @@ describe("GatewayService", () => {
       incrementHitCount: jest
         .fn<IGatewayRepository["incrementHitCount"]>()
         .mockResolvedValue(undefined),
-      createRequestLog: jest
-        .fn<IGatewayRepository["createRequestLog"]>()
-        .mockResolvedValue(undefined),
       saveToCache: jest
         .fn<IGatewayRepository["saveToCache"]>()
         .mockResolvedValue(undefined),
     };
 
+    const embedding = Array.from({ length: 1536 }, () => 0.1);
     mockLlmProvider = {
+      providerName: "openai",
       generateEmbedding: jest
         .fn<ILLMProvider["generateEmbedding"]>()
-        .mockResolvedValue([0.1, 0.2, 0.3]),
+        .mockResolvedValue(embedding),
       chatCompletion: jest
         .fn<ILLMProvider["chatCompletion"]>()
         .mockResolvedValue({
           content: "Mocked LLM Response",
           promptTokens: 10,
           completionTokens: 20,
+          finishReason: "stop",
         }),
+    };
+    mockRequestLogRepository = {
+      create: jest.fn<() => Promise<void>>().mockResolvedValue(undefined),
     };
 
     const module: TestingModule = await Test.createTestingModule({
@@ -66,12 +73,35 @@ describe("GatewayService", () => {
         CacheContextService,
         RequestLogService,
         {
+          provide: REQUEST_LOG_REPOSITORY,
+          useValue: mockRequestLogRepository,
+        },
+        {
+          provide: EmbeddingCacheService,
+          useValue: {
+            getOrGenerate: (
+              _model: string,
+              _hash: string,
+              _dimensions: number,
+              generate: () => Promise<number[]>,
+            ) => generate(),
+          },
+        },
+        {
+          provide: ModelPricingService,
+          useValue: {
+            estimate: jest.fn().mockReturnValue(0.0001),
+          },
+        },
+        {
           provide: ConfigService,
           useValue: {
             get: (key: string, defaultValue?: any) => {
               const config: Record<string, number | string> = {
                 SEMANTIC_THRESHOLD: 0.92,
                 EMBEDDING_MODEL: "text-embedding-3-small",
+                COMPLETION_MAX_TOKENS: 1024,
+                HOT_CACHE_TTL_SECONDS: 3600,
               };
               return config[key] !== undefined ? config[key] : defaultValue;
             },
@@ -150,6 +180,28 @@ describe("GatewayService", () => {
     expect(mockGatewayRepository.saveToCache).toHaveBeenCalled();
   });
 
+  it("does not cache truncated provider responses", async () => {
+    mockGatewayRepository.findSimilarCache.mockResolvedValue(null);
+    mockLlmProvider.chatCompletion.mockResolvedValue({
+      content: "Truncated response",
+      promptTokens: 10,
+      completionTokens: 20,
+      finishReason: "length",
+    });
+
+    const result = await service.processRequest("New prompt", {
+      apiKeyId: "key-1",
+      tenantId: null,
+      cacheScope: "private",
+    } satisfies GatewayIdentity);
+
+    expect(result.source).toBe("llm");
+    expect(mockGatewayRepository.saveToCache).not.toHaveBeenCalled();
+    expect(mockRequestLogRepository.create).toHaveBeenCalledWith(
+      expect.objectContaining({ finishReason: "length" }),
+    );
+  });
+
   it("should return a service-unavailable error for retryable provider failures", async () => {
     mockLlmProvider.generateEmbedding.mockRejectedValue(
       new LlmProviderException("Upstream timed out", "openai", undefined, true),
@@ -163,7 +215,7 @@ describe("GatewayService", () => {
       }),
     ).rejects.toBeInstanceOf(ServiceUnavailableException);
 
-    expect(mockGatewayRepository.createRequestLog).toHaveBeenCalledWith(
+    expect(mockRequestLogRepository.create).toHaveBeenCalledWith(
       expect.objectContaining({ statusCode: 503 }),
     );
   });

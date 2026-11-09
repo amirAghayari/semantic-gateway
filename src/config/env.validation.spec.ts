@@ -36,6 +36,36 @@ describe("validateEnvironment", () => {
     ).toThrow("OPENAI_API_KEY is required for LLM_PROVIDER=openai");
   });
 
+  it("validates cache scope and cookie policies", () => {
+    expect(() =>
+      validateEnvironment({
+        ...validDevelopmentConfig,
+        CACHE_SCOPE: "shared",
+      }),
+    ).toThrow("CACHE_SCOPE must be one of");
+
+    expect(() =>
+      validateEnvironment({
+        ...validDevelopmentConfig,
+        COOKIE_SAME_SITE: "always",
+      }),
+    ).toThrow("COOKIE_SAME_SITE must be one of");
+
+    expect(
+      validateEnvironment({
+        ...validDevelopmentConfig,
+        CACHE_SCOPE: "tenant",
+        COOKIE_SAME_SITE: "lax",
+      }),
+    ).toMatchObject({
+      CACHE_SCOPE: "tenant",
+      COOKIE_SAME_SITE: "lax",
+      COMPLETION_MAX_TOKENS: 1024,
+      HOT_CACHE_TTL_SECONDS: 3600,
+      EMBEDDING_CACHE_TTL_SECONDS: 86400,
+    });
+  });
+
   it("rejects non-positive Gateway request limits", () => {
     expect(() =>
       validateEnvironment({

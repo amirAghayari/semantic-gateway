@@ -9,12 +9,16 @@ import { LlmProviderException } from "../errors/llm-provider.exception.js";
 
 type EmbeddingResponse = { data?: Array<{ embedding?: unknown }> };
 type ChatCompletionResponse = {
-  choices?: Array<{ message?: { content?: unknown } }>;
+  choices?: Array<{
+    message?: { content?: unknown };
+    finish_reason?: string | null;
+  }>;
   usage?: { prompt_tokens?: number; completion_tokens?: number };
 };
 
 @Injectable()
 export class OpenAiLlmProvider implements ILLMProvider {
+  readonly providerName = "openai";
   private readonly apiKey: string;
   private readonly embeddingModel: string;
   private readonly completionSettings: ReturnType<typeof getCompletionSettings>;
@@ -28,7 +32,10 @@ export class OpenAiLlmProvider implements ILLMProvider {
     this.apiKey = apiKey;
     this.embeddingModel = getEmbeddingModel(this.configService);
     this.completionSettings = getCompletionSettings(this.configService);
-    this.embeddingTimeoutMs = this.getTimeout("OPENAI_EMBEDDING_TIMEOUT_MS", 30_000);
+    this.embeddingTimeoutMs = this.getTimeout(
+      "OPENAI_EMBEDDING_TIMEOUT_MS",
+      30_000,
+    );
     this.chatTimeoutMs = this.getTimeout("OPENAI_CHAT_TIMEOUT_MS", 60_000);
   }
 
@@ -65,11 +72,13 @@ export class OpenAiLlmProvider implements ILLMProvider {
       systemPrompt?: string;
       temperature?: number;
       topP?: number;
+      maxTokens?: number;
     } = {},
   ): Promise<{
     content: string;
     promptTokens: number;
     completionTokens: number;
+    finishReason: string | null;
   }> {
     const completion = await this.openAiRequest<ChatCompletionResponse>(
       "/chat/completions",
@@ -81,7 +90,8 @@ export class OpenAiLlmProvider implements ILLMProvider {
                 {
                   role: "system" as const,
                   content:
-                    options.systemPrompt ?? this.completionSettings.systemPrompt,
+                    options.systemPrompt ??
+                    this.completionSettings.systemPrompt,
                 },
               ]
             : []),
@@ -89,6 +99,7 @@ export class OpenAiLlmProvider implements ILLMProvider {
         ],
         temperature: options.temperature ?? this.completionSettings.temperature,
         top_p: options.topP ?? this.completionSettings.topP,
+        max_tokens: options.maxTokens ?? this.completionSettings.maxTokens,
       },
       this.chatTimeoutMs,
     );
@@ -112,11 +123,14 @@ export class OpenAiLlmProvider implements ILLMProvider {
       content,
       promptTokens: completion.usage?.prompt_tokens ?? 0,
       completionTokens: completion.usage?.completion_tokens ?? 0,
+      finishReason: choice.finish_reason ?? null,
     };
   }
 
   private getTimeout(key: string, defaultValue: number): number {
-    const timeout = Number(this.configService.get<string | number>(key, defaultValue));
+    const timeout = Number(
+      this.configService.get<string | number>(key, defaultValue),
+    );
     if (!Number.isFinite(timeout) || timeout <= 0) {
       throw new Error(`${key} must be a positive number`);
     }
@@ -140,7 +154,8 @@ export class OpenAiLlmProvider implements ILLMProvider {
         signal: AbortSignal.timeout(timeoutMs),
       });
     } catch (error) {
-      const message = error instanceof Error ? error.message : "Network request failed";
+      const message =
+        error instanceof Error ? error.message : "Network request failed";
       throw new LlmProviderException(
         `OpenAI network request failed: ${message}`,
         "openai",

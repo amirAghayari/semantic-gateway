@@ -1,6 +1,7 @@
-import { Logger, ServiceUnavailableException } from "@nestjs/common";
+import { ServiceUnavailableException } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import { jest } from "@jest/globals";
+import { PinoLogger } from "nestjs-pino";
 import { AppController } from "./app.controller.js";
 import { PrismaService } from "./infrastructure/prisma/prisma.service.js";
 import { RedisService } from "./infrastructure/redis/redis.service.js";
@@ -19,10 +20,15 @@ describe("AppController", () => {
     const config = {
       get: () => nodeEnv,
     } as unknown as ConfigService;
+    const logger = {
+      setContext: jest.fn(),
+      error: jest.fn(),
+    } as unknown as PinoLogger;
     return {
-      controller: new AppController(prisma, redis, config),
+      controller: new AppController(prisma, redis, config, logger),
       prisma,
       redis,
+      logger,
       queryRaw,
     };
   };
@@ -44,19 +50,14 @@ describe("AppController", () => {
   });
 
   it("returns service unavailable when PostgreSQL is not ready", async () => {
-    const { controller, redis, queryRaw } = createController("production");
+    const { controller, redis, logger, queryRaw } =
+      createController("production");
     queryRaw.mockRejectedValue(new Error("db offline"));
-    const errorLogger = jest
-      .spyOn(Logger.prototype, "error")
-      .mockImplementation(() => undefined);
 
-    try {
-      await expect(controller.ready()).rejects.toBeInstanceOf(
-        ServiceUnavailableException,
-      );
-      expect(redis.ping).not.toHaveBeenCalled();
-    } finally {
-      errorLogger.mockRestore();
-    }
+    await expect(controller.ready()).rejects.toBeInstanceOf(
+      ServiceUnavailableException,
+    );
+    expect(redis.ping).not.toHaveBeenCalled();
+    expect(logger.error).toHaveBeenCalled();
   });
 });

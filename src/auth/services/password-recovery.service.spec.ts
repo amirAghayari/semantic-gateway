@@ -2,6 +2,7 @@ import { BadRequestException } from "@nestjs/common";
 import { jest, describe, it, expect, beforeEach } from "@jest/globals";
 import { createHash } from "node:crypto";
 import type { ConfigService } from "@nestjs/config";
+import type { PinoLogger } from "nestjs-pino";
 import type { EmailSender } from "../interfaces/email-sender.interface.js";
 import { PasswordRecoveryService } from "./password-recovery.service.js";
 import { PasswordService } from "./password.service.js";
@@ -117,6 +118,10 @@ describe("PasswordRecoveryService", () => {
         get: (_key: string, defaultValue?: string) =>
           defaultValue ?? "https://app.example.com",
       } as ConfigService,
+      {
+        setContext: jest.fn(),
+        error: jest.fn(),
+      } as unknown as PinoLogger,
     );
   });
 
@@ -143,6 +148,21 @@ describe("PasswordRecoveryService", () => {
       createHash("sha256").update(rawToken!).digest("hex"),
     );
     expect(created.data.tokenHash).not.toBe(rawToken);
+  });
+
+  it("returns the generic response when SMTP delivery fails", async () => {
+    emailSender.sendPasswordResetEmail.mockRejectedValue(
+      new Error("smtp unavailable"),
+    );
+
+    const result = await service.requestReset("user@example.com");
+
+    expect(result.message).toMatch(/If an account exists/);
+    expect(prisma.passwordResetToken.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({ tokenHash: expect.any(String) }),
+      }),
+    );
   });
 
   it("updates the password, consumes reset tokens, and revokes sessions", async () => {

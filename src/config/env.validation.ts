@@ -2,6 +2,17 @@ type Environment = Record<string, unknown>;
 
 const SUPPORTED_NODE_ENVS = new Set(["development", "test", "production"]);
 const SUPPORTED_LLM_PROVIDERS = new Set(["openai", "openrouter"]);
+const SUPPORTED_CACHE_SCOPES = new Set(["private", "tenant", "global"]);
+const SUPPORTED_SAME_SITE_VALUES = new Set(["strict", "lax", "none"]);
+const SUPPORTED_LOG_LEVELS = new Set([
+  "fatal",
+  "error",
+  "warn",
+  "info",
+  "debug",
+  "trace",
+  "silent",
+]);
 
 export function validateEnvironment(config: Environment): Environment {
   const nodeEnv = String(config.NODE_ENV ?? "development")
@@ -34,9 +45,42 @@ export function validateEnvironment(config: Environment): Environment {
   if (!String(config.DATABASE_URL ?? "").trim()) {
     throw new Error("DATABASE_URL is required");
   }
+  validatePositiveInteger(validated, "PORT", 3000);
   validatePositiveInteger(validated, "GATEWAY_REQUEST_LIMIT", 60);
   validatePositiveInteger(validated, "GATEWAY_REQUEST_WINDOW_SECONDS", 60);
   validatePositiveInteger(validated, "GATEWAY_MAX_CONCURRENT_REQUESTS", 5);
+  validatePositiveInteger(validated, "COMPLETION_MAX_TOKENS", 1024);
+  validatePositiveInteger(validated, "HOT_CACHE_TTL_SECONDS", 3600);
+  validatePositiveInteger(validated, "EMBEDDING_CACHE_TTL_SECONDS", 86_400);
+  validatePositiveInteger(validated, "API_KEY_CACHE_TTL_SECONDS", 30);
+  validateOptionalNonNegativeNumber(validated, "PROMPT_COST_PER_1M_TOKENS");
+  validateOptionalNonNegativeNumber(validated, "COMPLETION_COST_PER_1M_TOKENS");
+  validateChoice(validated, "CACHE_SCOPE", "private", SUPPORTED_CACHE_SCOPES);
+  validateChoice(
+    validated,
+    "COOKIE_SAME_SITE",
+    "strict",
+    SUPPORTED_SAME_SITE_VALUES,
+  );
+  validateChoice(
+    validated,
+    "LOG_LEVEL",
+    nodeEnv === "production" ? "info" : "debug",
+    SUPPORTED_LOG_LEVELS,
+  );
+  validated.TRUST_PROXY = validateTrustProxy(config.TRUST_PROXY);
+  validated.SWAGGER_ENABLED = validateBoolean(
+    config.SWAGGER_ENABLED,
+    nodeEnv !== "production",
+    "SWAGGER_ENABLED",
+  );
+  validated.STORE_PROMPTS = validateBoolean(
+    config.STORE_PROMPTS,
+    false,
+    "STORE_PROMPTS",
+  );
+  validateOptionalUrl(validated, "API_PUBLIC_URL", nodeEnv);
+  validateOptionalUrl(validated, "FRONTEND_URL", nodeEnv);
 
   const configuredOrigins = String(config.CORS_ORIGINS ?? "")
     .split(",")
@@ -128,4 +172,83 @@ function validatePositiveInteger(
     throw new Error(`${key} must be a positive safe integer`);
   }
   config[key] = value;
+}
+
+function validateOptionalNonNegativeNumber(
+  config: Environment,
+  key: string,
+): void {
+  const raw = config[key];
+  if (raw === undefined || raw === null || raw === "") return;
+  const value = Number(raw);
+  if (!Number.isFinite(value) || value < 0) {
+    throw new Error(`${key} must be a non-negative number`);
+  }
+  config[key] = value;
+}
+
+function validateChoice(
+  config: Environment,
+  key: string,
+  defaultValue: string,
+  allowed: Set<string>,
+): void {
+  const value = String(config[key] ?? defaultValue)
+    .trim()
+    .toLowerCase();
+  if (!allowed.has(value)) {
+    throw new Error(`${key} must be one of: ${[...allowed].join(", ")}`);
+  }
+  config[key] = value;
+}
+
+function validateBoolean(
+  raw: unknown,
+  defaultValue: boolean,
+  key: string,
+): boolean {
+  if (raw === undefined || raw === null || raw === "") return defaultValue;
+  if (raw === true || raw === "true") return true;
+  if (raw === false || raw === "false") return false;
+  throw new Error(`${key} must be true or false`);
+}
+
+function validateTrustProxy(value: unknown): number | false {
+  if (
+    value === undefined ||
+    value === null ||
+    value === "" ||
+    value === false ||
+    value === "false"
+  ) {
+    return false;
+  }
+  if (value === true || value === "true") return 1;
+  const hops = Number(value);
+  if (!Number.isSafeInteger(hops) || hops < 0) {
+    throw new Error("TRUST_PROXY must be false or a non-negative integer");
+  }
+  return hops;
+}
+
+function validateOptionalUrl(
+  config: Environment,
+  key: string,
+  nodeEnv: string,
+): void {
+  const raw = String(config[key] ?? "").trim();
+  if (!raw) return;
+  let parsed: URL;
+  try {
+    parsed = new URL(raw);
+  } catch {
+    throw new Error(`${key} must be a valid absolute URL`);
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    throw new Error(`${key} must use HTTP or HTTPS`);
+  }
+  if (nodeEnv === "production" && parsed.protocol !== "https:") {
+    throw new Error(`${key} must use HTTPS in production`);
+  }
+  config[key] = raw;
 }

@@ -1,5 +1,5 @@
 import { Injectable } from "@nestjs/common";
-import { PrismaService } from "../../infrastructure/prisma/prisma.service";
+import { PrismaService } from "../../infrastructure/prisma/prisma.service.js";
 import type { IGatewayRepository } from "../interfaces/gateway.repository.interface.js";
 import { fingerprintCacheContext } from "../cache/cache-context.js";
 
@@ -15,6 +15,9 @@ export class PrismaGatewayRepository implements IGatewayRepository {
     const vectorString = this.toVectorString(embedding);
     const contextHash = fingerprintCacheContext(context);
 
+    // pgvector applies filters after an approximate index scan. With selective
+    // filters (tenant/key/context) that can return no rows even when a match
+    // exists. A materialized CTE forces an exact, scope-isolated search.
     const results = await this.prisma.$queryRaw<
       Array<{
         id: string;
@@ -22,18 +25,25 @@ export class PrismaGatewayRepository implements IGatewayRepository {
         similarity: number;
       }>
     >`
-      SELECT 
-        id, 
-        response, 
-        (1 - (embedding <=> ${vectorString}::vector)) AS similarity
-      FROM semantic_cache
-      WHERE embedding_model = ${context.embeddingModel}
-        AND cache_scope = ${context.scope.type}
-        AND api_key_id IS NOT DISTINCT FROM ${context.scope.apiKeyId}
-        AND tenant_id IS NOT DISTINCT FROM ${context.scope.tenantId}
-        AND cache_context_hash = ${contextHash}
-        AND (embedding <=> ${vectorString}::vector) <= ${1 - threshold}
-      ORDER BY embedding <=> ${vectorString}::vector ASC
+      WITH filtered AS MATERIALIZED (
+        SELECT
+          id,
+          response,
+          embedding <=> ${vectorString}::vector AS distance
+        FROM semantic_cache
+        WHERE embedding_model = ${context.embeddingModel}
+          AND cache_scope = ${context.scope.type}
+          AND api_key_id IS NOT DISTINCT FROM ${context.scope.apiKeyId}
+          AND tenant_id IS NOT DISTINCT FROM ${context.scope.tenantId}
+          AND cache_context_hash = ${contextHash}
+      )
+      SELECT
+        id,
+        response,
+        (1 - distance) AS similarity
+      FROM filtered
+      WHERE distance <= ${1 - threshold}
+      ORDER BY distance ASC
       LIMIT 1;
     `;
 
@@ -42,6 +52,7 @@ export class PrismaGatewayRepository implements IGatewayRepository {
 
   async saveToCache(data: {
     prompt: string | null;
+    promptHash: string;
     response: string;
     embedding: number[];
     context: Parameters<IGatewayRepository["saveToCache"]>[0]["context"];
@@ -53,8 +64,8 @@ export class PrismaGatewayRepository implements IGatewayRepository {
     );
 
     await this.prisma.$executeRaw`
-      INSERT INTO semantic_cache (id, prompt, response, embedding, embedding_model, cache_scope, api_key_id, tenant_id, cache_context_hash, completion_model, system_prompt_version, generation_parameters, hit_count, created_at, updated_at)
-      VALUES (gen_random_uuid(), ${data.prompt}, ${data.response}, ${vectorString}::vector, ${data.context.embeddingModel}, ${data.context.scope.type}, ${data.context.scope.apiKeyId}, ${data.context.scope.tenantId}, ${contextHash}, ${data.context.completionModel}, ${data.context.systemPromptVersion}, ${generationParameters}::jsonb, 1, NOW(), NOW());
+      INSERT INTO semantic_cache (id, prompt, prompt_hash, response, embedding, embedding_model, cache_scope, api_key_id, tenant_id, cache_context_hash, completion_model, system_prompt_version, generation_parameters, hit_count, created_at, updated_at)
+      VALUES (gen_random_uuid(), ${data.prompt}, ${data.promptHash}, ${data.response}, ${vectorString}::vector, ${data.context.embeddingModel}, ${data.context.scope.type}, ${data.context.scope.apiKeyId}, ${data.context.scope.tenantId}, ${contextHash}, ${data.context.completionModel}, ${data.context.systemPromptVersion}, ${generationParameters}::jsonb, 1, NOW(), NOW());
     `;
   }
 
@@ -62,39 +73,6 @@ export class PrismaGatewayRepository implements IGatewayRepository {
     await this.prisma.semanticCache.update({
       where: { id },
       data: { hitCount: { increment: 1 } },
-    });
-  }
-
-  // TODO : write this func in requestLog repository not this file
-  async createRequestLog(data: {
-    apiKeyId?: string;
-    prompt: string | null;
-    isCacheHit: boolean;
-    similarity: number | null;
-    latencyMs: number;
-    promptTokens?: number;
-    completionTokens?: number;
-    completionModel?: string;
-    errorStage?: string;
-    errorCode?: string;
-    errorType?: string;
-    statusCode?: number;
-  }) {
-    await this.prisma.requestLog.create({
-      data: {
-        apiKeyId: data.apiKeyId,
-        prompt: data.prompt,
-        isCacheHit: data.isCacheHit,
-        similarity: data.similarity,
-        latencyMs: data.latencyMs,
-        promptTokens: data.promptTokens ?? 0,
-        completionTokens: data.completionTokens ?? 0,
-        completionModel: data.completionModel,
-        errorStage: data.errorStage,
-        errorCode: data.errorCode,
-        errorType: data.errorType,
-        statusCode: data.statusCode,
-      },
     });
   }
 

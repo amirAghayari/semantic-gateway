@@ -1,7 +1,5 @@
 export interface IAuthSessionRepository {
-  find(
-    hash: string,
-  ): Promise<{
+  find(hash: string): Promise<{
     id: string;
     userId: string;
     tokenFamilyId: string;

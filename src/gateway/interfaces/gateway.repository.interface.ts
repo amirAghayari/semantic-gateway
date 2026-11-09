@@ -18,27 +18,13 @@ export interface IGatewayRepository {
 
   saveToCache(data: {
     prompt: string | null;
+    promptHash: string;
     response: string;
     embedding: number[];
     context: CacheContext;
   }): Promise<void>;
 
   incrementHitCount(id: string): Promise<void>;
-
-  createRequestLog(data: {
-    apiKeyId?: string;
-    prompt: string | null;
-    isCacheHit: boolean;
-    similarity: number | null;
-    latencyMs: number;
-    promptTokens?: number;
-    completionTokens?: number;
-    completionModel?: string;
-    errorStage?: string;
-    errorCode?: string;
-    errorType?: string;
-    statusCode?: number;
-  }): Promise<void>;
 }
 
 export const GATEWAY_REPOSITORY = Symbol("GATEWAY_REPOSITORY");

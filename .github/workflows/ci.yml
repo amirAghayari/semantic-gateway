@@ -10,6 +10,9 @@ permissions:
 jobs:
   backend:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      DATABASE_URL: postgresql://build:build@localhost:5432/semantic_gateway
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -17,5 +20,36 @@ jobs:
           node-version: 24.11.0
           cache: npm
       - run: npm ci
+      - run: npm run db:generate
+      - run: npm run typecheck
+      - run: npm run format:check
       - run: npm test
       - run: npm run build
+
+  migrations:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: pgvector/pgvector:pg18
+        env:
+          POSTGRES_USER: app
+          POSTGRES_PASSWORD: app_dev_password
+          POSTGRES_DB: semantic_gateway
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U app -d semantic_gateway"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgresql://app:app_dev_password@localhost:5432/semantic_gateway?schema=public
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.11.0
+          cache: npm
+      - run: npm ci
+      - run: npm run db:deploy

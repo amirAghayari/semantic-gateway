@@ -17,10 +17,14 @@ export class CreateApiKeyDto {
   @MaxLength(100)
   name!: string;
 
-  @ApiPropertyOptional({ enum: ["private", "tenant"], default: "private" })
+  @ApiPropertyOptional({
+    enum: ["private", "tenant", "global"],
+    description:
+      "Cache isolation for this key. Defaults to CACHE_SCOPE (private).",
+  })
   @IsOptional()
-  @IsIn(["private", "tenant"])
-  cacheScope: "private" | "tenant" = "private";
+  @IsIn(["private", "tenant", "global"])
+  cacheScope?: "private" | "tenant" | "global";
 
   @ApiPropertyOptional({
     description: "Optional expiration timestamp in ISO 8601 format",

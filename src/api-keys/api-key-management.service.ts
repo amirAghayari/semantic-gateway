@@ -16,6 +16,7 @@ import {
   type IApiKeyManagementRepository,
 } from "./interfaces/api-key-management.repository.interface.js";
 import { RedisService } from "../infrastructure/redis/redis.service.js";
+import { ApiKeyCacheService } from "../infrastructure/redis/api-key-cache.service.js";
 
 interface LocalQuota {
   count: number;
@@ -28,14 +29,21 @@ export class ApiKeyManagementService {
   private readonly maxActiveKeys: number;
   private readonly creationLimit: number;
   private readonly creationWindowSeconds: number;
+  private readonly defaultCacheScope: "private" | "tenant" | "global";
   private readonly isProduction: boolean;
 
   constructor(
     @Inject(API_KEY_MANAGEMENT_REPOSITORY)
     private readonly repository: IApiKeyManagementRepository,
     private readonly redis: RedisService,
+    private readonly apiKeyCache: ApiKeyCacheService,
     config: ConfigService,
   ) {
+    const cacheScope = config.get<string>("CACHE_SCOPE", "private");
+    this.defaultCacheScope =
+      cacheScope === "tenant" || cacheScope === "global"
+        ? cacheScope
+        : "private";
     this.maxActiveKeys = this.getPositiveInteger(
       config,
       "API_KEY_MAX_ACTIVE_PER_TENANT",
@@ -64,7 +72,7 @@ export class ApiKeyManagementService {
     userId: string,
     input: {
       name: string;
-      cacheScope: "private" | "tenant";
+      cacheScope?: "private" | "tenant" | "global";
       expiresAt?: string;
     },
   ): Promise<{ key: string; apiKey: ApiKeyListItem }> {
@@ -87,7 +95,7 @@ export class ApiKeyManagementService {
         keyHash: this.hashKey(key),
         keyPrefix: key.slice(0, 15),
         name: input.name.trim(),
-        cacheScope: input.cacheScope,
+        cacheScope: input.cacheScope ?? this.defaultCacheScope,
         tenantId,
         createdByUserId: userId,
         expiresAt,
@@ -112,6 +120,7 @@ export class ApiKeyManagementService {
   ): Promise<{ message: string }> {
     await this.assertCanManageKeys(tenantId, userId);
 
+    const keyHash = await this.repository.findKeyHash(tenantId, keyId);
     const revokedAt = new Date();
     const revokedCount = await this.repository.revoke(
       tenantId,
@@ -121,6 +130,9 @@ export class ApiKeyManagementService {
     if (revokedCount === 0) {
       const exists = await this.repository.existsInTenant(tenantId, keyId);
       if (!exists) throw new NotFoundException("API key not found");
+    }
+    if (keyHash) {
+      await this.apiKeyCache.invalidate(keyHash);
     }
 
     return { message: "API key revoked." };

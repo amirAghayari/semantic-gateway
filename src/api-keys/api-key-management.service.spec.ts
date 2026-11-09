@@ -3,6 +3,7 @@ import { jest, describe, it, expect, beforeEach } from "@jest/globals";
 import { createHash } from "node:crypto";
 import type { ConfigService } from "@nestjs/config";
 import type { RedisService } from "../infrastructure/redis/redis.service.js";
+import type { ApiKeyCacheService } from "../infrastructure/redis/api-key-cache.service.js";
 import { ApiKeyManagementService } from "./api-key-management.service.js";
 
 type TestMock = jest.Mock<(...args: any[]) => any>;
@@ -17,8 +18,10 @@ describe("ApiKeyManagementService", () => {
     create: TestMock;
     revoke: TestMock;
     existsInTenant: TestMock;
+    findKeyHash: TestMock;
   };
   let redis: { incrementWithExpiry: TestMock };
+  let apiKeyCache: { invalidate: TestMock };
 
   beforeEach(() => {
     repository = {
@@ -31,11 +34,13 @@ describe("ApiKeyManagementService", () => {
         cacheScope: "private",
         isActive: true,
         createdAt: new Date(),
+        lastUsedAt: null,
         expiresAt: null,
         revokedAt: null,
       }),
       revoke: createMock().mockResolvedValue(1),
       existsInTenant: createMock().mockResolvedValue(true),
+      findKeyHash: createMock().mockResolvedValue("stored-key-hash"),
     };
     redis = {
       incrementWithExpiry: createMock().mockResolvedValue({
@@ -43,12 +48,14 @@ describe("ApiKeyManagementService", () => {
         ttlSeconds: 3600,
       }),
     };
+    apiKeyCache = { invalidate: createMock().mockResolvedValue(undefined) };
     const config = {
       get: (_name: string, fallback?: string) => fallback,
     } as unknown as ConfigService;
     service = new ApiKeyManagementService(
       repository,
       redis as unknown as RedisService,
+      apiKeyCache as unknown as ApiKeyCacheService,
       config,
     );
   });
@@ -97,5 +104,6 @@ describe("ApiKeyManagementService", () => {
       "key-id",
       expect.any(Date),
     );
+    expect(apiKeyCache.invalidate).toHaveBeenCalledWith("stored-key-hash");
   });
 });

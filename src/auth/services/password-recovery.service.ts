@@ -1,5 +1,6 @@
 import { BadRequestException, Inject, Injectable } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
+import { PinoLogger } from "nestjs-pino";
 import { PasswordService } from "./password.service.js";
 import { TokenService } from "./token.service.js";
 import {
@@ -10,7 +11,7 @@ import {
   PASSWORD_RESET_REPOSITORY,
   type IPasswordResetRepository,
 } from "../interfaces/password-reset.repository.interface.js";
-import { getAppUrl } from "../get-app-url.js";
+import { getApiPublicUrl, getFrontendUrl } from "../get-app-url.js";
 import {
   EMAIL_SENDER,
   type EmailSender,
@@ -23,7 +24,8 @@ const GENERIC_RESET_MESSAGE =
 
 @Injectable()
 export class PasswordRecoveryService {
-  private readonly appUrl: string;
+  private readonly apiPublicUrl: string;
+  private readonly frontendUrl: string | null;
 
   constructor(
     @Inject(USER_REPOSITORY) private readonly users: IUserRepository,
@@ -33,8 +35,11 @@ export class PasswordRecoveryService {
     private readonly tokens: TokenService,
     @Inject(EMAIL_SENDER) private readonly emailSender: EmailSender,
     config: ConfigService,
+    private readonly logger: PinoLogger,
   ) {
-    this.appUrl = getAppUrl(config);
+    this.logger.setContext(PasswordRecoveryService.name);
+    this.apiPublicUrl = getApiPublicUrl(config);
+    this.frontendUrl = getFrontendUrl(config);
   }
 
   async requestReset(emailInput: string): Promise<{ message: string }> {
@@ -56,7 +61,9 @@ export class PasswordRecoveryService {
 
     if (!shouldSend) return { message: GENERIC_RESET_MESSAGE };
 
-    const resetUrl = new URL("/reset-password", this.appUrl);
+    const resetUrl = this.frontendUrl
+      ? new URL("/reset-password", this.frontendUrl)
+      : new URL("/api/auth/password-reset/confirm", this.apiPublicUrl);
     resetUrl.searchParams.set("token", rawToken);
     try {
       await this.emailSender.sendPasswordResetEmail({
@@ -65,7 +72,11 @@ export class PasswordRecoveryService {
       });
     } catch (error) {
       await this.passwordResets.invalidate(tokenHash, new Date());
-      throw error;
+      this.logger.error(
+        { err: error, userId: user.id },
+        "Failed to send password reset email",
+      );
+      return { message: GENERIC_RESET_MESSAGE };
     }
 
     return { message: GENERIC_RESET_MESSAGE };

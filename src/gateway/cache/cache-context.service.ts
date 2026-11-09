@@ -1,6 +1,6 @@
 import { Injectable } from "@nestjs/common";
 import { createHash } from "node:crypto";
-import type { GatewayIdentity } from "../api-key.guard.js";
+import type { CacheScopeType, GatewayIdentity } from "../api-key.guard.js";
 import type { CacheScope } from "../interfaces/gateway.repository.interface.js";
 import { fingerprintCacheContext, type CacheContext } from "./cache-context.js";
 import { getSystemPromptVersion } from "../gateway-models.config.js";
@@ -8,7 +8,8 @@ import { getSystemPromptVersion } from "../gateway-models.config.js";
 @Injectable()
 export class CacheContextService {
   resolveScope(identity: GatewayIdentity): CacheScope {
-    switch (identity.cacheScope) {
+    const scope: CacheScopeType = identity.cacheScope;
+    switch (scope) {
       case "private":
         return { type: "private", apiKeyId: identity.apiKeyId, tenantId: null };
       case "tenant":

@@ -1,6 +1,7 @@
 import {
   Body,
   Controller,
+  Header,
   HttpCode,
   HttpStatus,
   Post,
@@ -28,6 +29,7 @@ export class GatewayController {
 
   @Post("query")
   @HttpCode(HttpStatus.OK)
+  @Header("Cache-Control", "no-store")
   @UseGuards(ApiKeyGuard)
   @ApiSecurity("api-key")
   @ApiOperation({

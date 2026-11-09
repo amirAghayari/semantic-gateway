@@ -10,9 +10,9 @@ import type { Request, Response } from "express";
 import {
   AUTH_RATE_LIMIT_METADATA,
   AuthRateLimitOptions,
-} from "../decorators/auth-rate-limit.decorator";
-import { RedisService } from "../../infrastructure/redis/redis.service";
-import { AuthRateLimitGuard } from "./auth-rate-limit.guard";
+} from "../decorators/auth-rate-limit.decorator.js";
+import { RedisService } from "../../infrastructure/redis/redis.service.js";
+import { AuthRateLimitGuard } from "./auth-rate-limit.guard.js";
 
 describe("AuthRateLimitGuard", () => {
   const handler = () => undefined;

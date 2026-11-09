@@ -2,6 +2,7 @@ import { UnauthorizedException } from "@nestjs/common";
 import { jest, describe, it, expect } from "@jest/globals";
 import type { ExecutionContext } from "@nestjs/common";
 import type { PrismaService } from "../infrastructure/prisma/prisma.service.js";
+import type { ApiKeyCacheService } from "../infrastructure/redis/api-key-cache.service.js";
 import { ApiKeyGuard } from "./api-key.guard.js";
 
 describe("ApiKeyGuard", () => {
@@ -32,9 +33,20 @@ describe("ApiKeyGuard", () => {
     const findUnique = jest
       .fn<PrismaService["apiKey"]["findUnique"]>()
       .mockResolvedValue(apiKey as never);
-    const guard = new ApiKeyGuard({
-      apiKey: { findUnique },
-    } as unknown as PrismaService);
+    const update = jest
+      .fn<PrismaService["apiKey"]["update"]>()
+      .mockResolvedValue({ id: "key-id" } as never);
+    const cache = {
+      get: jest.fn<ApiKeyCacheService["get"]>().mockResolvedValue(null),
+      set: jest.fn<ApiKeyCacheService["set"]>().mockResolvedValue(undefined),
+      invalidate: jest
+        .fn<ApiKeyCacheService["invalidate"]>()
+        .mockResolvedValue(undefined),
+    };
+    const guard = new ApiKeyGuard(
+      { apiKey: { findUnique, update } } as unknown as PrismaService,
+      cache as unknown as ApiKeyCacheService,
+    );
     const { context, request } = createContext(
       "sg_live_0123456789012345678901234567890123456789012",
     );
@@ -73,9 +85,20 @@ describe("ApiKeyGuard", () => {
     const findUnique = jest
       .fn<PrismaService["apiKey"]["findUnique"]>()
       .mockResolvedValue(apiKey as never);
-    const guard = new ApiKeyGuard({
-      apiKey: { findUnique },
-    } as unknown as PrismaService);
+    const update = jest
+      .fn<PrismaService["apiKey"]["update"]>()
+      .mockResolvedValue({ id: "key-id" } as never);
+    const cache = {
+      get: jest.fn<ApiKeyCacheService["get"]>().mockResolvedValue(null),
+      set: jest.fn<ApiKeyCacheService["set"]>().mockResolvedValue(undefined),
+      invalidate: jest
+        .fn<ApiKeyCacheService["invalidate"]>()
+        .mockResolvedValue(undefined),
+    };
+    const guard = new ApiKeyGuard(
+      { apiKey: { findUnique, update } } as unknown as PrismaService,
+      cache as unknown as ApiKeyCacheService,
+    );
     const { context } = createContext(
       "sg_live_0123456789012345678901234567890123456789012",
     );
@@ -83,5 +106,67 @@ describe("ApiKeyGuard", () => {
     await expect(guard.canActivate(context)).rejects.toBeInstanceOf(
       UnauthorizedException,
     );
+  });
+
+  it("uses cached key metadata without querying the database", async () => {
+    const findUnique = jest.fn<PrismaService["apiKey"]["findUnique"]>();
+    const update = jest.fn<PrismaService["apiKey"]["update"]>();
+    const cache = {
+      get: jest.fn<ApiKeyCacheService["get"]>().mockResolvedValue({
+        id: "key-id",
+        tenantId: "tenant-id",
+        cacheScope: "tenant",
+        expiresAt: null,
+      }),
+      set: jest.fn<ApiKeyCacheService["set"]>().mockResolvedValue(undefined),
+      invalidate: jest
+        .fn<ApiKeyCacheService["invalidate"]>()
+        .mockResolvedValue(undefined),
+    };
+    const guard = new ApiKeyGuard(
+      { apiKey: { findUnique, update } } as unknown as PrismaService,
+      cache as unknown as ApiKeyCacheService,
+    );
+    const { context, request } = createContext(
+      "sg_live_0123456789012345678901234567890123456789012",
+    );
+
+    await expect(guard.canActivate(context)).resolves.toBe(true);
+    expect(findUnique).not.toHaveBeenCalled();
+    expect(request.gatewayIdentity).toEqual({
+      apiKeyId: "key-id",
+      tenantId: "tenant-id",
+      cacheScope: "tenant",
+    });
+  });
+
+  it("rejects a cached tenant-scoped key without a tenant id", async () => {
+    const findUnique = jest.fn<PrismaService["apiKey"]["findUnique"]>();
+    const update = jest.fn<PrismaService["apiKey"]["update"]>();
+    const invalidate = jest
+      .fn<ApiKeyCacheService["invalidate"]>()
+      .mockResolvedValue(undefined);
+    const cache = {
+      get: jest.fn<ApiKeyCacheService["get"]>().mockResolvedValue({
+        id: "key-id",
+        tenantId: null,
+        cacheScope: "tenant",
+        expiresAt: null,
+      }),
+      set: jest.fn<ApiKeyCacheService["set"]>().mockResolvedValue(undefined),
+      invalidate,
+    };
+    const guard = new ApiKeyGuard(
+      { apiKey: { findUnique, update } } as unknown as PrismaService,
+      cache as unknown as ApiKeyCacheService,
+    );
+    const { context } = createContext(
+      "sg_live_0123456789012345678901234567890123456789012",
+    );
+
+    await expect(guard.canActivate(context)).rejects.toBeInstanceOf(
+      UnauthorizedException,
+    );
+    expect(invalidate).toHaveBeenCalled();
   });
 });

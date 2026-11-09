@@ -9,16 +9,12 @@ export interface IUserRepository {
     user: { id: string; email: string };
     tenant: { id: string; name: string };
   }>;
-  findByEmailForVerification(
-    email: string,
-  ): Promise<{
+  findByEmailForVerification(email: string): Promise<{
     id: string;
     emailVerifiedAt: Date | null;
     memberships: { tenant: { name: string } }[];
   } | null>;
-  findCredentials(
-    email: string,
-  ): Promise<{
+  findCredentials(email: string): Promise<{
     id: string;
     passwordHash: string;
     emailVerifiedAt: Date | null;

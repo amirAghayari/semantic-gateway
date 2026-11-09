@@ -1,9 +1,6 @@
-import {
-  Injectable,
-  Logger,
-  ServiceUnavailableException,
-} from "@nestjs/common";
+import { Injectable, ServiceUnavailableException } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
+import { PinoLogger } from "nestjs-pino";
 import nodemailer, { type Transporter } from "nodemailer";
 import type {
   EmailSender,
@@ -13,10 +10,14 @@ import type {
 
 @Injectable()
 export class SmtpEmailSender implements EmailSender {
-  private readonly logger = new Logger(SmtpEmailSender.name);
   private transporter?: Transporter;
 
-  constructor(private readonly config: ConfigService) {}
+  constructor(
+    private readonly config: ConfigService,
+    private readonly logger: PinoLogger,
+  ) {
+    this.logger.setContext(SmtpEmailSender.name);
+  }
 
   async sendVerificationEmail(email: VerificationEmail): Promise<void> {
     const from = this.getFromAddress();

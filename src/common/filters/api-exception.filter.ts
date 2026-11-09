@@ -7,6 +7,7 @@ import {
   Injectable,
 } from "@nestjs/common";
 import { Logger } from "nestjs-pino";
+import { GatewayRateLimitException } from "../errors/gateway-rate-limit.exception.js";
 
 interface RequestWithId {
   id?: string;
@@ -19,6 +20,7 @@ interface RequestWithId {
 interface HttpResponse {
   headersSent: boolean;
   status(code: number): HttpResponse;
+  setHeader(name: string, value: string | number): void;
   json(body: ErrorBody): void;
 }
 
@@ -106,6 +108,16 @@ export class ApiExceptionFilter implements ExceptionFilter {
     };
 
     if (!response.headersSent) {
+      response.setHeader("Cache-Control", "no-store");
+      if (exception instanceof GatewayRateLimitException) {
+        response.setHeader("Retry-After", String(exception.retryAfterSeconds));
+        response.setHeader("RateLimit-Limit", String(exception.limit));
+        response.setHeader("RateLimit-Remaining", String(exception.remaining));
+        response.setHeader(
+          "RateLimit-Reset",
+          String(exception.retryAfterSeconds),
+        );
+      }
       response.status(statusCode).json(errorBody);
     }
   }

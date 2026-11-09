@@ -6,11 +6,14 @@ import {
 } from "@nestjs/common";
 import { createHash } from "node:crypto";
 import { PrismaService } from "../infrastructure/prisma/prisma.service.js";
+import { ApiKeyCacheService } from "../infrastructure/redis/api-key-cache.service.js";
+
+export type CacheScopeType = "private" | "tenant" | "global";
 
 export interface GatewayIdentity {
   apiKeyId: string;
   tenantId: string | null;
-  cacheScope: string;
+  cacheScope: CacheScopeType;
 }
 
 interface AuthenticatedRequest {
@@ -18,9 +21,14 @@ interface AuthenticatedRequest {
   gatewayIdentity?: GatewayIdentity;
 }
 
+const CACHE_SCOPES = new Set<CacheScopeType>(["private", "tenant", "global"]);
+
 @Injectable()
 export class ApiKeyGuard implements CanActivate {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly apiKeyCache: ApiKeyCacheService,
+  ) {}
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
     const request = context.switchToHttp().getRequest<AuthenticatedRequest>();
@@ -31,6 +39,28 @@ export class ApiKeyGuard implements CanActivate {
     }
 
     const keyHash = createHash("sha256").update(providedKey).digest("hex");
+    const cached = await this.apiKeyCache.get(keyHash);
+
+    if (cached) {
+      if (cached.expiresAt) {
+        const expiresAt = Date.parse(cached.expiresAt);
+        if (!Number.isFinite(expiresAt) || expiresAt <= Date.now()) {
+          await this.apiKeyCache.invalidate(keyHash);
+          throw new UnauthorizedException("A valid API key is required");
+        }
+      }
+      if (!this.isValidIdentity(cached)) {
+        await this.apiKeyCache.invalidate(keyHash);
+        throw new UnauthorizedException("A valid API key is required");
+      }
+      request.gatewayIdentity = {
+        apiKeyId: cached.id,
+        tenantId: cached.tenantId,
+        cacheScope: cached.cacheScope,
+      };
+      return true;
+    }
+
     const apiKey = await this.prisma.apiKey.findUnique({
       where: { keyHash },
       select: {
@@ -51,11 +81,44 @@ export class ApiKeyGuard implements CanActivate {
       throw new UnauthorizedException("A valid API key is required");
     }
 
-    request.gatewayIdentity = {
+    const identity: GatewayIdentity = {
       apiKeyId: apiKey.id,
       tenantId: apiKey.tenantId,
-      cacheScope: apiKey.cacheScope,
+      cacheScope: apiKey.cacheScope as CacheScopeType,
     };
+    if (!this.isValidIdentity(identity)) {
+      throw new UnauthorizedException("A valid API key is required");
+    }
+
+    await this.apiKeyCache.set(keyHash, {
+      id: apiKey.id,
+      tenantId: apiKey.tenantId,
+      cacheScope: identity.cacheScope,
+      expiresAt: apiKey.expiresAt?.toISOString() ?? null,
+    });
+
+    void this.prisma.apiKey
+      .update({
+        where: { id: apiKey.id },
+        data: { lastUsedAt: new Date() },
+        select: { id: true },
+      })
+      .catch(() => undefined);
+
+    request.gatewayIdentity = identity;
+    return true;
+  }
+
+  private isValidIdentity(identity: {
+    tenantId: string | null;
+    cacheScope: string;
+  }): identity is { tenantId: string | null; cacheScope: CacheScopeType } {
+    if (!CACHE_SCOPES.has(identity.cacheScope as CacheScopeType)) {
+      return false;
+    }
+    if (identity.cacheScope === "tenant" && !identity.tenantId) {
+      return false;
+    }
     return true;
   }
 }

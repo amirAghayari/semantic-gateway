@@ -20,7 +20,7 @@ import {
   type IAuthSessionRepository,
 } from "../interfaces/auth-session.repository.interface.js";
 import { ACCESS_TOKEN_TTL_SECONDS } from "../auth.constants.js";
-import { getAppUrl } from "../get-app-url.js";
+import { getApiPublicUrl, getFrontendUrl } from "../get-app-url.js";
 import { PasswordService } from "./password.service.js";
 import { TokenService } from "./token.service.js";
 import {
@@ -49,7 +49,8 @@ interface AccessTokenPayload {
 
 @Injectable()
 export class AuthService {
-  private readonly appUrl: string;
+  private readonly apiPublicUrl: string;
+  private readonly frontendUrl: string | null;
 
   constructor(
     @Inject(USER_REPOSITORY) private readonly users: IUserRepository,
@@ -63,7 +64,8 @@ export class AuthService {
     private readonly jwt: JwtService,
     config: ConfigService,
   ) {
-    this.appUrl = getAppUrl(config);
+    this.apiPublicUrl = getApiPublicUrl(config);
+    this.frontendUrl = getFrontendUrl(config);
   }
 
   async register(input: {
@@ -231,7 +233,9 @@ export class AuthService {
     workspaceName: string,
     token: string,
   ): Promise<void> {
-    const verificationUrl = new URL("/verify-email", this.appUrl);
+    const verificationUrl = this.frontendUrl
+      ? new URL("/verify-email", this.frontendUrl)
+      : new URL("/api/auth/verify-email", this.apiPublicUrl);
     verificationUrl.searchParams.set("token", token);
     await this.emailSender.sendVerificationEmail({
       to: email,

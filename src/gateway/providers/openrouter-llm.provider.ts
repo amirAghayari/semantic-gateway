@@ -1,7 +1,10 @@
 import { Injectable } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
-import { ILLMProvider } from "../interfaces/llm-provider.interface";
-import { getCompletionSettings, getEmbeddingModel } from "../gateway-models.config.js";
+import { ILLMProvider } from "../interfaces/llm-provider.interface.js";
+import {
+  getCompletionSettings,
+  getEmbeddingModel,
+} from "../gateway-models.config.js";
 import { LlmProviderException } from "../errors/llm-provider.exception.js";
 
 type EmbeddingResponse = {
@@ -9,12 +12,16 @@ type EmbeddingResponse = {
 };
 
 type ChatCompletionResponse = {
-  choices?: Array<{ message?: { content?: unknown } }>;
+  choices?: Array<{
+    message?: { content?: unknown };
+    finish_reason?: string | null;
+  }>;
   usage?: { prompt_tokens?: number; completion_tokens?: number };
 };
 
 @Injectable()
 export class OpenRouterLlmProvider implements ILLMProvider {
+  readonly providerName = "openrouter";
   private readonly apiKey: string;
   private readonly baseUrl: string;
   private readonly siteUrl: string;
@@ -34,10 +41,18 @@ export class OpenRouterLlmProvider implements ILLMProvider {
     this.baseUrl = this.configService
       .get<string>("OPENROUTER_BASE_URL", "https://openrouter.ai/api/v1")
       .replace(/\/+$/, "");
-    this.siteUrl = this.configService.get<string>("OPENROUTER_SITE_URL", "").trim();
-    this.siteName = this.configService.get<string>("OPENROUTER_SITE_NAME", "openrouter");
+    this.siteUrl = this.configService
+      .get<string>("OPENROUTER_SITE_URL", "")
+      .trim();
+    this.siteName = this.configService.get<string>(
+      "OPENROUTER_SITE_NAME",
+      "openrouter",
+    );
     this.embeddingModel = getEmbeddingModel(this.configService);
-    this.embeddingTimeoutMs = this.getTimeout("OPENROUTER_EMBEDDING_TIMEOUT_MS", 30_000);
+    this.embeddingTimeoutMs = this.getTimeout(
+      "OPENROUTER_EMBEDDING_TIMEOUT_MS",
+      30_000,
+    );
     this.chatTimeoutMs = this.getTimeout("OPENROUTER_CHAT_TIMEOUT_MS", 60_000);
     this.completionSettings = getCompletionSettings(this.configService);
   }
@@ -75,11 +90,13 @@ export class OpenRouterLlmProvider implements ILLMProvider {
       systemPrompt?: string;
       temperature?: number;
       topP?: number;
+      maxTokens?: number;
     } = {},
   ): Promise<{
     content: string;
     promptTokens: number;
     completionTokens: number;
+    finishReason: string | null;
   }> {
     const completion = await this.openRouterRequest<ChatCompletionResponse>(
       "/chat/completions",
@@ -91,7 +108,8 @@ export class OpenRouterLlmProvider implements ILLMProvider {
                 {
                   role: "system" as const,
                   content:
-                    options.systemPrompt ?? this.completionSettings.systemPrompt,
+                    options.systemPrompt ??
+                    this.completionSettings.systemPrompt,
                 },
               ]
             : []),
@@ -99,6 +117,7 @@ export class OpenRouterLlmProvider implements ILLMProvider {
         ],
         temperature: options.temperature ?? this.completionSettings.temperature,
         top_p: options.topP ?? this.completionSettings.topP,
+        max_tokens: options.maxTokens ?? this.completionSettings.maxTokens,
       },
       this.chatTimeoutMs,
     );
@@ -122,11 +141,14 @@ export class OpenRouterLlmProvider implements ILLMProvider {
       content,
       promptTokens: completion.usage?.prompt_tokens ?? 0,
       completionTokens: completion.usage?.completion_tokens ?? 0,
+      finishReason: choice.finish_reason ?? null,
     };
   }
 
   private getTimeout(key: string, defaultValue: number): number {
-    const timeout = Number(this.configService.get<string | number>(key, defaultValue));
+    const timeout = Number(
+      this.configService.get<string | number>(key, defaultValue),
+    );
     if (!Number.isFinite(timeout) || timeout <= 0) {
       throw new Error(`${key} must be a positive number`);
     }
@@ -154,8 +176,14 @@ export class OpenRouterLlmProvider implements ILLMProvider {
         signal: AbortSignal.timeout(timeoutMs),
       });
     } catch (error) {
-      const message = error instanceof Error ? error.message : "Network request failed";
-      throw new LlmProviderException(`OpenRouter network request failed: ${message}`, "openrouter", undefined, true);
+      const message =
+        error instanceof Error ? error.message : "Network request failed";
+      throw new LlmProviderException(
+        `OpenRouter network request failed: ${message}`,
+        "openrouter",
+        undefined,
+        true,
+      );
     }
 
     if (!response.ok) {

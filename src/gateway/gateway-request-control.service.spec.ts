@@ -1,6 +1,7 @@
 import { HttpException, ServiceUnavailableException } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import { jest } from "@jest/globals";
+import { PinoLogger } from "nestjs-pino";
 import { GatewayRequestControlService } from "./gateway-request-control.service.js";
 import { RedisService } from "../infrastructure/redis/redis.service.js";
 
@@ -46,7 +47,15 @@ describe("GatewayRequestControlService", () => {
       get: (name: string, defaultValue?: string | number) =>
         configValues[name] ?? defaultValue,
     } as ConfigService;
-    return { service: new GatewayRequestControlService(redis, config), redis };
+    const logger = {
+      setContext: jest.fn(),
+      warn: jest.fn(),
+      error: jest.fn(),
+    } as unknown as PinoLogger;
+    return {
+      service: new GatewayRequestControlService(redis, config, logger),
+      redis,
+    };
   };
 
   it("limits each key and releases its concurrency slot after work", async () => {

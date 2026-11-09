@@ -60,58 +60,74 @@ export class DataRetentionService implements OnModuleInit, OnModuleDestroy {
     const logCutoff = new Date(now - this.requestLogRetentionDays * DAY_MS);
 
     try {
-      const [
-        caches,
-        cachePrompts,
-        logPrompts,
-        logs,
-        expiredVerificationTokens,
-        expiredPasswordResetTokens,
-        expiredAuthSessions,
-      ] = await this.prisma.$transaction([
-        this.prisma.semanticCache.deleteMany({
-          where: { createdAt: { lt: cacheCutoff } },
-        }),
-        this.prisma.semanticCache.updateMany({
-          where: { createdAt: { lt: promptCutoff }, prompt: { not: null } },
-          data: { prompt: null },
-        }),
-        this.prisma.requestLog.updateMany({
-          where: { createdAt: { lt: promptCutoff }, prompt: { not: null } },
-          data: { prompt: null },
-        }),
-        this.prisma.requestLog.deleteMany({
-          where: { createdAt: { lt: logCutoff } },
-        }),
-        this.prisma.emailVerificationToken.deleteMany({
-          where: { expiresAt: { lt: new Date(now) } },
-        }),
-        this.prisma.passwordResetToken.deleteMany({
-          where: { expiresAt: { lt: new Date(now) } },
-        }),
-        this.prisma.authSession.deleteMany({
-          where: { expiresAt: { lt: new Date(now) } },
-        }),
-      ]);
+      const summary = await this.prisma.$transaction(
+        async (tx) => {
+          // Only one application instance should run cleanup at a time.
+          const [lock] = await tx.$queryRaw<Array<{ locked: boolean }>>`
+            SELECT pg_try_advisory_xact_lock(
+              hashtext(current_database()),
+              424242
+            ) AS locked
+          `;
+          if (!lock?.locked) return null;
 
-      if (
-        caches.count ||
-        cachePrompts.count ||
-        logPrompts.count ||
-        logs.count ||
-        expiredVerificationTokens.count ||
-        expiredPasswordResetTokens.count ||
-        expiredAuthSessions.count
-      ) {
+          const caches = await tx.semanticCache.deleteMany({
+            where: { createdAt: { lt: cacheCutoff } },
+          });
+          const cachePrompts = await tx.semanticCache.updateMany({
+            where: { createdAt: { lt: promptCutoff }, prompt: { not: null } },
+            data: { prompt: null },
+          });
+          const logPrompts = await tx.requestLog.updateMany({
+            where: { createdAt: { lt: promptCutoff }, prompt: { not: null } },
+            data: { prompt: null },
+          });
+          const logs = await tx.requestLog.deleteMany({
+            where: { createdAt: { lt: logCutoff } },
+          });
+          const expiredVerificationTokens =
+            await tx.emailVerificationToken.deleteMany({
+              where: { expiresAt: { lt: new Date(now) } },
+            });
+          const expiredPasswordResetTokens =
+            await tx.passwordResetToken.deleteMany({
+              where: { expiresAt: { lt: new Date(now) } },
+            });
+          const expiredAuthSessions = await tx.authSession.deleteMany({
+            where: { expiresAt: { lt: new Date(now) } },
+          });
+
+          return {
+            caches: caches.count,
+            cachePrompts: cachePrompts.count,
+            logPrompts: logPrompts.count,
+            logs: logs.count,
+            expiredVerificationTokens: expiredVerificationTokens.count,
+            expiredPasswordResetTokens: expiredPasswordResetTokens.count,
+            expiredAuthSessions: expiredAuthSessions.count,
+          };
+        },
+        { timeout: 60_000, maxWait: 10_000 },
+      );
+
+      if (!summary) {
+        this.logger.debug(
+          "Data retention cleanup skipped; another instance holds the lock",
+        );
+        return;
+      }
+
+      if (Object.values(summary).some((count) => count > 0)) {
         this.logger.info(
           {
-            deletedCacheEntries: caches.count,
-            redactedCachePrompts: cachePrompts.count,
-            redactedLogPrompts: logPrompts.count,
-            deletedRequestLogs: logs.count,
-            deletedExpiredVerificationTokens: expiredVerificationTokens.count,
-            deletedExpiredPasswordResetTokens: expiredPasswordResetTokens.count,
-            deletedExpiredAuthSessions: expiredAuthSessions.count,
+            deletedCacheEntries: summary.caches,
+            redactedCachePrompts: summary.cachePrompts,
+            redactedLogPrompts: summary.logPrompts,
+            deletedRequestLogs: summary.logs,
+            deletedExpiredVerificationTokens: summary.expiredVerificationTokens,
+            deletedExpiredPasswordResetTokens:
+              summary.expiredPasswordResetTokens,
+            deletedExpiredAuthSessions: summary.expiredAuthSessions,
           },
           "Expired data retention cleanup completed",
         );

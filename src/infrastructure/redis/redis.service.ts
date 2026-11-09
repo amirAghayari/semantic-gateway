@@ -2,15 +2,14 @@ import {
   Injectable,
   OnModuleInit,
   OnModuleDestroy,
-  Logger,
   ServiceUnavailableException,
 } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
+import { PinoLogger } from "nestjs-pino";
 import Redis from "ioredis";
 
 @Injectable()
 export class RedisService implements OnModuleInit, OnModuleDestroy {
-  private readonly logger = new Logger(RedisService.name);
   private client: Redis | null = null;
   private isEnabled = false;
   private readonly incrementWithExpiryScript = `
@@ -51,7 +50,11 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
     return 0
   `;
 
-  constructor(private readonly configService: ConfigService) {
+  constructor(
+    private readonly configService: ConfigService,
+    private readonly logger: PinoLogger,
+  ) {
+    this.logger.setContext(RedisService.name);
     const redisUrl = this.configService.get<string>("REDIS_URL");
     if (redisUrl) {
       this.client = new Redis(redisUrl, {
@@ -63,7 +66,7 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
       });
       this.client.on("ready", () => {
         this.isEnabled = true;
-        this.logger.log("Redis connection is ready");
+        this.logger.info("Redis connection is ready");
       });
       this.client.on("close", () => {
         this.isEnabled = false;
@@ -126,6 +129,18 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
     } catch (error) {
       this.logger.warn(
         `Redis SET error: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
+  }
+
+  async delete(key: string): Promise<void> {
+    if (!this.isEnabled || !this.client || this.client.status !== "ready")
+      return;
+    try {
+      await this.client.del(key);
+    } catch (error) {
+      this.logger.warn(
+        `Redis DEL error: ${error instanceof Error ? error.message : String(error)}`,
       );
     }
   }

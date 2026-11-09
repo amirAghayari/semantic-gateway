@@ -2,9 +2,11 @@ import {
   Body,
   Controller,
   Get,
+  Header,
   HttpCode,
   HttpStatus,
   Post,
+  Query,
   Req,
   Res,
   UnauthorizedException,
@@ -136,6 +138,7 @@ export class AuthController {
   @Get("me")
   @UseGuards(AuthAccessGuard)
   @ApiBearerAuth()
+  @Header("Cache-Control", "no-store")
   @ApiOperation({ summary: "Return the authenticated user and workspaces" })
   @ApiResponse({
     status: 200,
@@ -172,6 +175,110 @@ export class AuthController {
   @ApiResponse({ status: 429, description: "Too many verification attempts." })
   verifyEmail(@Body() body: VerifyEmailDto) {
     return this.authService.verifyEmail(body.token);
+  }
+
+  @Get("verify-email")
+  @AuthRateLimit({ limit: 10, windowSeconds: 15 * 60 })
+  @Header("Cache-Control", "no-store")
+  @ApiOperation({ summary: "Verify an email address from an email link" })
+  async verifyEmailPage(
+    @Query("token") token: string | string[] | undefined,
+    @Res() response: Response,
+  ) {
+    const tokenValue = Array.isArray(token) ? token[0] : token;
+    if (!tokenValue) {
+      this.sendHtml(
+        response,
+        400,
+        "Verification failed",
+        "The verification link is missing its token.",
+      );
+      return;
+    }
+
+    try {
+      await this.authService.verifyEmail(tokenValue);
+      this.sendHtml(
+        response,
+        200,
+        "Email verified",
+        "Your email address has been verified. You can now sign in.",
+      );
+    } catch {
+      this.sendHtml(
+        response,
+        400,
+        "Verification failed",
+        "This verification link is invalid or has expired.",
+      );
+    }
+  }
+
+  @Get("password-reset/confirm")
+  @AuthRateLimit({ limit: 30, windowSeconds: 15 * 60 })
+  @Header("Cache-Control", "no-store")
+  @ApiOperation({
+    summary: "Render the password reset form from an email link",
+  })
+  passwordResetPage(
+    @Query("token") token: string | string[] | undefined,
+    @Res() response: Response,
+  ) {
+    const tokenValue = Array.isArray(token) ? token[0] : token;
+    if (!tokenValue) {
+      this.sendHtml(
+        response,
+        400,
+        "Reset failed",
+        "The reset link is missing its token.",
+      );
+      return;
+    }
+
+    const escapedToken = escapeHtml(tokenValue);
+    this.sendHtml(
+      response,
+      200,
+      "Reset your password",
+      `<form method="post" action="/api/auth/password-reset/confirm-form">
+        <input type="hidden" name="token" value="${escapedToken}" />
+        <label for="newPassword">New password</label>
+        <input id="newPassword" name="newPassword" type="password" minlength="12" maxlength="128" required autocomplete="new-password" />
+        <button type="submit">Set new password</button>
+      </form>`,
+    );
+  }
+
+  @Post("password-reset/confirm-form")
+  @AuthRateLimit({ limit: 10, windowSeconds: 15 * 60 })
+  @HttpCode(HttpStatus.OK)
+  @Header("Cache-Control", "no-store")
+  @ApiOperation({
+    summary: "Submit the password reset form from an email link",
+  })
+  async confirmPasswordResetForm(
+    @Body() body: ConfirmPasswordResetDto,
+    @Res() response: Response,
+  ) {
+    try {
+      await this.passwordRecoveryService.confirmReset(
+        body.token,
+        body.newPassword,
+      );
+      this.sendHtml(
+        response,
+        200,
+        "Password updated",
+        "Your password has been updated. You can now sign in again.",
+      );
+    } catch {
+      this.sendHtml(
+        response,
+        400,
+        "Reset failed",
+        "This reset link is invalid or has expired.",
+      );
+    }
   }
 
   @Post("resend-verification")
@@ -213,4 +320,46 @@ export class AuthController {
       body.newPassword,
     );
   }
+
+  private sendHtml(
+    response: Response,
+    statusCode: number,
+    title: string,
+    body: string,
+  ): void {
+    response.status(statusCode).type("html").send(renderHtmlPage(title, body));
+  }
+}
+
+function renderHtmlPage(title: string, body: string): string {
+  return `<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>${escapeHtml(title)} | Semantic Gateway</title>
+  <style>
+    body { font-family: system-ui, -apple-system, sans-serif; max-width: 32rem; margin: 4rem auto; padding: 0 1rem; color: #111827; }
+    input { display: block; width: 100%; box-sizing: border-box; margin: 0.5rem 0 1rem; padding: 0.6rem; }
+    button { padding: 0.6rem 1rem; cursor: pointer; }
+  </style>
+</head>
+<body>
+  <h1>${escapeHtml(title)}</h1>
+  <div>${body}</div>
+</body>
+</html>`;
+}
+
+function escapeHtml(value: string): string {
+  return value.replace(/[&<>"']/g, (character) => {
+    const entities: Record<string, string> = {
+      "&": "&amp;",
+      "<": "&lt;",
+      ">": "&gt;",
+      '"': "&quot;",
+      "'": "&#39;",
+    };
+    return entities[character];
+  });
 }

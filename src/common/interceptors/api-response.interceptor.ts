@@ -21,9 +21,10 @@ interface ApiSuccessResponse<T> {
 }
 
 @Injectable()
-export class ApiResponseInterceptor<T>
-  implements NestInterceptor<T, ApiSuccessResponse<T> | T>
-{
+export class ApiResponseInterceptor<T> implements NestInterceptor<
+  T,
+  ApiSuccessResponse<T> | T
+> {
   intercept(
     context: ExecutionContext,
     next: CallHandler<T>,
@@ -33,7 +34,10 @@ export class ApiResponseInterceptor<T>
     return next.handle().pipe(
       map((data) => {
         // 204 responses must not have a body.
-        if (context.switchToHttp().getResponse<{ statusCode: number }>().statusCode === 204) {
+        if (
+          context.switchToHttp().getResponse<{ statusCode: number }>()
+            .statusCode === 204
+        ) {
           return data;
         }
 

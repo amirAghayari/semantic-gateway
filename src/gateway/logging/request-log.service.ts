@@ -1,18 +1,18 @@
 import { Inject, Injectable } from "@nestjs/common";
 import {
-  GATEWAY_REPOSITORY,
-  type IGatewayRepository,
-} from "../interfaces/gateway.repository.interface.js";
+  REQUEST_LOG_REPOSITORY,
+  type CreateRequestLogInput,
+  type IRequestLogRepository,
+} from "../interfaces/request-log.repository.interface.js";
 
 @Injectable()
 export class RequestLogService {
   constructor(
-    @Inject(GATEWAY_REPOSITORY) private readonly repository: IGatewayRepository,
+    @Inject(REQUEST_LOG_REPOSITORY)
+    private readonly repository: IRequestLogRepository,
   ) {}
 
-  write(
-    data: Parameters<IGatewayRepository["createRequestLog"]>[0],
-  ): Promise<void> {
-    return this.repository.createRequestLog(data);
+  write(data: CreateRequestLogInput): Promise<void> {
+    return this.repository.create(data);
   }
 }

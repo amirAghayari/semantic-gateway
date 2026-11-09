@@ -5,6 +5,7 @@ export interface ApiKeyListItem {
   cacheScope: string;
   isActive: boolean;
   createdAt: Date;
+  lastUsedAt: Date | null;
   expiresAt: Date | null;
   revokedAt: Date | null;
 }
@@ -17,7 +18,7 @@ export interface IApiKeyManagementRepository {
       keyHash: string;
       keyPrefix: string;
       name: string;
-      cacheScope: "private" | "tenant";
+      cacheScope: "private" | "tenant" | "global";
       tenantId: string;
       createdByUserId: string;
       expiresAt: Date | null;
@@ -27,6 +28,7 @@ export interface IApiKeyManagementRepository {
   ): Promise<ApiKeyListItem | null>;
   revoke(tenantId: string, keyId: string, revokedAt: Date): Promise<number>;
   existsInTenant(tenantId: string, keyId: string): Promise<boolean>;
+  findKeyHash(tenantId: string, keyId: string): Promise<string | null>;
 }
 
 export const API_KEY_MANAGEMENT_REPOSITORY = Symbol(

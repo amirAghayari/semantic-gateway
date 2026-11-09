@@ -3,12 +3,13 @@ import {
   Inject,
   HttpStatus,
   Injectable,
-  Logger,
   ServiceUnavailableException,
 } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
+import { PinoLogger } from "nestjs-pino";
 import { randomUUID } from "node:crypto";
 import { RedisService } from "../infrastructure/redis/redis.service.js";
+import { GatewayRateLimitException } from "../common/errors/gateway-rate-limit.exception.js";
 
 interface LocalCounter {
   count: number;
@@ -22,7 +23,6 @@ const COALESCING_POLL_MS = 100;
 
 @Injectable()
 export class GatewayRequestControlService {
-  private readonly logger = new Logger(GatewayRequestControlService.name);
   private readonly localRateLimits = new Map<string, LocalCounter>();
   private readonly localConcurrency = new Map<string, number>();
   private readonly requestLimit: number;
@@ -42,7 +42,9 @@ export class GatewayRequestControlService {
       | "releaseLock"
     >,
     config: ConfigService,
+    private readonly logger: PinoLogger,
   ) {
+    this.logger.setContext(GatewayRequestControlService.name);
     this.requestLimit = this.getPositiveInteger(
       config,
       "GATEWAY_REQUEST_LIMIT",
@@ -96,9 +98,11 @@ export class GatewayRequestControlService {
         this.requestWindowSeconds,
       );
       if (quota.count > this.requestLimit) {
-        throw new HttpException(
+        throw new GatewayRateLimitException(
           "Gateway request limit reached. Please try again later.",
-          HttpStatus.TOO_MANY_REQUESTS,
+          Math.max(1, quota.ttlSeconds),
+          this.requestLimit,
+          0,
         );
       }
     } catch (error) {
@@ -131,9 +135,11 @@ export class GatewayRequestControlService {
         SEMAPHORE_LEASE_MS,
       );
       if (!acquired) {
-        throw new HttpException(
+        throw new GatewayRateLimitException(
           "Gateway concurrency limit reached. Please try again later.",
-          HttpStatus.TOO_MANY_REQUESTS,
+          1,
+          this.maxConcurrentRequests,
+          0,
         );
       }
 
@@ -253,9 +259,11 @@ export class GatewayRequestControlService {
     this.localRateLimits.set(key, quota);
 
     if (quota.count > this.requestLimit) {
-      throw new HttpException(
+      throw new GatewayRateLimitException(
         "Gateway request limit reached. Please try again later.",
-        HttpStatus.TOO_MANY_REQUESTS,
+        Math.max(1, Math.ceil((quota.expiresAt - now) / 1000)),
+        this.requestLimit,
+        0,
       );
     }
 
@@ -269,9 +277,11 @@ export class GatewayRequestControlService {
   private acquireLocalConcurrency(apiKeyId: string): () => Promise<void> {
     const active = this.localConcurrency.get(apiKeyId) ?? 0;
     if (active >= this.maxConcurrentRequests) {
-      throw new HttpException(
+      throw new GatewayRateLimitException(
         "Gateway concurrency limit reached. Please try again later.",
-        HttpStatus.TOO_MANY_REQUESTS,
+        1,
+        this.maxConcurrentRequests,
+        0,
       );
     }
     this.localConcurrency.set(apiKeyId, active + 1);
