@@ -226,7 +226,7 @@ describe("AuthService", () => {
         },
         revokeFamily: async (tokenFamilyId: string, now: Date) => {
           await prisma.authSession.updateMany({
-            where: { tokenFamilyId },
+            where: { tokenFamilyId, revokedAt: null },
             data: { revokedAt: now },
           });
         },

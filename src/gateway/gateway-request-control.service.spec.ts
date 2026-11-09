@@ -1,0 +1,173 @@
+import { HttpException, ServiceUnavailableException } from "@nestjs/common";
+import { ConfigService } from "@nestjs/config";
+import { jest } from "@jest/globals";
+import { GatewayRequestControlService } from "./gateway-request-control.service.js";
+import { RedisService } from "../infrastructure/redis/redis.service.js";
+
+type RedisControlMock = Pick<
+  RedisService,
+  | "incrementWithExpiry"
+  | "acquireSemaphoreSlot"
+  | "renewSemaphoreSlot"
+  | "releaseSemaphoreSlot"
+  | "acquireLock"
+  | "releaseLock"
+>;
+
+describe("GatewayRequestControlService", () => {
+  const createService = (
+    redisOverrides: Partial<{
+      [K in keyof RedisControlMock]: jest.MockedFunction<RedisControlMock[K]>;
+    }> = {},
+    configValues: Record<string, string | number> = {},
+  ) => {
+    const redis = {
+      incrementWithExpiry: jest
+        .fn<RedisService["incrementWithExpiry"]>()
+        .mockResolvedValue({ count: 1, ttlSeconds: 60 }),
+      acquireSemaphoreSlot: jest
+        .fn<RedisService["acquireSemaphoreSlot"]>()
+        .mockResolvedValue(true),
+      renewSemaphoreSlot: jest
+        .fn<RedisService["renewSemaphoreSlot"]>()
+        .mockResolvedValue(true),
+      releaseSemaphoreSlot: jest
+        .fn<RedisService["releaseSemaphoreSlot"]>()
+        .mockResolvedValue(undefined),
+      acquireLock: jest
+        .fn<RedisService["acquireLock"]>()
+        .mockResolvedValue(true),
+      releaseLock: jest
+        .fn<RedisService["releaseLock"]>()
+        .mockResolvedValue(undefined),
+      ...redisOverrides,
+    } as RedisControlMock;
+    const config = {
+      get: (name: string, defaultValue?: string | number) =>
+        configValues[name] ?? defaultValue,
+    } as ConfigService;
+    return { service: new GatewayRequestControlService(redis, config), redis };
+  };
+
+  it("limits each key and releases its concurrency slot after work", async () => {
+    const { service, redis } = createService();
+    const work = jest
+      .fn<() => Promise<string>>()
+      .mockResolvedValue("generated");
+
+    await expect(
+      service.execute<string>(
+        "key-1",
+        "lock-1",
+        async () => null,
+        async (value) => value,
+        work,
+      ),
+    ).resolves.toBe("generated");
+
+    expect(redis.incrementWithExpiry).toHaveBeenCalledWith("gw:rate:key-1", 60);
+    expect(redis.acquireSemaphoreSlot).toHaveBeenCalledWith(
+      "gw:concurrency:key-1",
+      expect.any(String),
+      5,
+      180_000,
+    );
+    expect(redis.releaseSemaphoreSlot).toHaveBeenCalledWith(
+      "gw:concurrency:key-1",
+      expect.any(String),
+    );
+    expect(redis.releaseLock).toHaveBeenCalledWith(
+      "lock-1",
+      expect.any(String),
+    );
+  });
+
+  it("serves the result populated while waiting for the coalescing lock", async () => {
+    const { service, redis } = createService({
+      acquireLock: jest
+        .fn<RedisService["acquireLock"]>()
+        .mockResolvedValue(false),
+    });
+    const readCache = jest
+      .fn<() => Promise<string | null>>()
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce("other request response");
+    const work = jest
+      .fn<() => Promise<string>>()
+      .mockResolvedValue("unexpected");
+
+    await expect(
+      service.execute<string>(
+        "key-1",
+        "lock-1",
+        readCache,
+        async (value) => value,
+        work,
+      ),
+    ).resolves.toBe("other request response");
+
+    expect(work).not.toHaveBeenCalled();
+    expect(redis.acquireLock).toHaveBeenCalledTimes(1);
+  });
+
+  it("rejects requests over the configured rate limit", async () => {
+    const { service, redis } = createService(
+      {
+        incrementWithExpiry: jest
+          .fn<RedisService["incrementWithExpiry"]>()
+          .mockResolvedValue({ count: 2, ttlSeconds: 30 }),
+      },
+      { GATEWAY_REQUEST_LIMIT: 1 },
+    );
+
+    await expect(
+      service.execute<string>(
+        "key-1",
+        "lock-1",
+        async () => null,
+        async (value) => value,
+        async () => "unused",
+      ),
+    ).rejects.toMatchObject({ status: 429 });
+    expect(redis.acquireSemaphoreSlot).not.toHaveBeenCalled();
+  });
+
+  it("fails closed when the distributed limiter is unavailable in production", async () => {
+    const { service } = createService(
+      {
+        incrementWithExpiry: jest
+          .fn<RedisService["incrementWithExpiry"]>()
+          .mockRejectedValue(new ServiceUnavailableException()),
+      },
+      { NODE_ENV: "production" },
+    );
+
+    await expect(
+      service.execute<string>(
+        "key-1",
+        "lock-1",
+        async () => null,
+        async (value) => value,
+        async () => "unused",
+      ),
+    ).rejects.toBeInstanceOf(ServiceUnavailableException);
+  });
+
+  it("fails closed when concurrency is already at its limit", async () => {
+    const { service } = createService({
+      acquireSemaphoreSlot: jest
+        .fn<RedisService["acquireSemaphoreSlot"]>()
+        .mockResolvedValue(false),
+    });
+
+    await expect(
+      service.execute<string>(
+        "key-1",
+        "lock-1",
+        async () => null,
+        async (value) => value,
+        async () => "unused",
+      ),
+    ).rejects.toBeInstanceOf(HttpException);
+  });
+});

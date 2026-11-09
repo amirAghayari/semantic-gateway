@@ -12,10 +12,11 @@ import { DataRetentionService } from "./infrastructure/prisma/data-retention.ser
 import { RedisModule } from "./infrastructure/redis/redis.module.js";
 import { AuthModule } from "./auth/auth.module.js";
 import { ApiKeysModule } from "./api-keys/api-keys.module.js";
+import { validateEnvironment } from "./config/env.validation.js";
 
 @Module({
   imports: [
-    ConfigModule.forRoot({ isGlobal: true }),
+    ConfigModule.forRoot({ isGlobal: true, validate: validateEnvironment }),
     LoggerModule.forRootAsync({
       inject: [ConfigService],
       useFactory: loggerModuleOptions,

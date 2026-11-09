@@ -17,6 +17,8 @@ import { CacheContextService } from "./cache/cache-context.service.js";
 import { RequestLogService } from "./logging/request-log.service.js";
 import { LlmProviderException } from "./errors/llm-provider.exception.js";
 import { ServiceUnavailableException } from "@nestjs/common";
+import { GatewayRequestControlService } from "./gateway-request-control.service.js";
+import { GatewayMetricsService } from "./metrics/gateway-metrics.service.js";
 
 describe("GatewayService", () => {
   let service: GatewayService;
@@ -82,6 +84,29 @@ describe("GatewayService", () => {
             info: jest.fn(),
             error: jest.fn(),
             warn: jest.fn(),
+          },
+        },
+        {
+          provide: GatewayRequestControlService,
+          useValue: {
+            execute: async (
+              _apiKeyId: string,
+              _key: string,
+              readCache: () => Promise<string | null>,
+              mapCache: (response: string) => Promise<unknown>,
+              work: () => Promise<unknown>,
+            ) => {
+              const cached = await readCache();
+              return cached === null ? work() : mapCache(cached);
+            },
+          },
+        },
+        {
+          provide: GatewayMetricsService,
+          useValue: {
+            recordSuccess: jest.fn(),
+            recordFailure: jest.fn(),
+            recordProviderUsage: jest.fn(),
           },
         },
       ],
