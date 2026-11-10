@@ -15,6 +15,7 @@ import {
 import {
   ApiBearerAuth,
   ApiOperation,
+  ApiQuery,
   ApiResponse,
   ApiTags,
 } from "@nestjs/swagger";
@@ -181,6 +182,12 @@ export class AuthController {
   @AuthRateLimit({ limit: 10, windowSeconds: 15 * 60 })
   @Header("Cache-Control", "no-store")
   @ApiOperation({ summary: "Verify an email address from an email link" })
+  @ApiQuery({
+    name: "token",
+    required: true,
+    type: String,
+    description: "Single-use email verification token from the email link",
+  })
   async verifyEmailPage(
     @Query("token") token: string | string[] | undefined,
     @Res() response: Response,
@@ -220,7 +227,13 @@ export class AuthController {
   @ApiOperation({
     summary: "Render the password reset form from an email link",
   })
-  passwordResetPage(
+  @ApiQuery({
+    name: "token",
+    required: true,
+    type: String,
+    description: "Single-use password reset token from the email link",
+  })
+  async passwordResetPage(
     @Query("token") token: string | string[] | undefined,
     @Res() response: Response,
   ) {
