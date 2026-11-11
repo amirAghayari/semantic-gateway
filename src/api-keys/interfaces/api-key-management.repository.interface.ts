@@ -13,6 +13,7 @@ export interface ApiKeyListItem {
 export interface IApiKeyManagementRepository {
   findMembershipRole(userId: string, tenantId: string): Promise<string | null>;
   listByTenant(tenantId: string): Promise<ApiKeyListItem[]>;
+  countActiveByTenant(tenantId: string, now: Date): Promise<number>;
   create(
     data: {
       keyHash: string;

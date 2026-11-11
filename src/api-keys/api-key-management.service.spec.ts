@@ -15,6 +15,7 @@ describe("ApiKeyManagementService", () => {
   let repository: {
     findMembershipRole: TestMock;
     listByTenant: TestMock;
+    countActiveByTenant: TestMock;
     create: TestMock;
     revoke: TestMock;
     existsInTenant: TestMock;
@@ -27,6 +28,7 @@ describe("ApiKeyManagementService", () => {
     repository = {
       findMembershipRole: createMock().mockResolvedValue("OWNER"),
       listByTenant: createMock().mockResolvedValue([]),
+      countActiveByTenant: createMock().mockResolvedValue(0),
       create: createMock().mockResolvedValue({
         id: "key-id",
         name: "production",

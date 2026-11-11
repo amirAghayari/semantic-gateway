@@ -133,6 +133,27 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
+  async setIfAbsent(
+    key: string,
+    value: string,
+    ttlSeconds: number,
+  ): Promise<boolean> {
+    if (!Number.isSafeInteger(ttlSeconds) || ttlSeconds <= 0) return false;
+    if (!this.isEnabled || !this.client || this.client.status !== "ready") {
+      return false;
+    }
+    try {
+      return (
+        (await this.client.set(key, value, "EX", ttlSeconds, "NX")) === "OK"
+      );
+    } catch (error) {
+      this.logger.warn(
+        `Redis SET NX error: ${error instanceof Error ? error.message : String(error)}`,
+      );
+      return false;
+    }
+  }
+
   async delete(key: string): Promise<void> {
     if (!this.isEnabled || !this.client || this.client.status !== "ready")
       return;

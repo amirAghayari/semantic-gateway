@@ -5,7 +5,6 @@ import {
   Inject,
   Injectable,
   NotFoundException,
-  ServiceUnavailableException,
 } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import { MembershipRole } from "@prisma/client";
@@ -30,7 +29,6 @@ export class ApiKeyManagementService {
   private readonly creationLimit: number;
   private readonly creationWindowSeconds: number;
   private readonly defaultCacheScope: "private" | "tenant" | "global";
-  private readonly isProduction: boolean;
 
   constructor(
     @Inject(API_KEY_MANAGEMENT_REPOSITORY)
@@ -59,7 +57,6 @@ export class ApiKeyManagementService {
       "API_KEY_CREATE_WINDOW_SECONDS",
       3600,
     );
-    this.isProduction = config.get<string>("NODE_ENV") === "production";
   }
 
   async list(tenantId: string, userId: string): Promise<ApiKeyListItem[]> {
@@ -87,6 +84,17 @@ export class ApiKeyManagementService {
       throw new BadRequestException("API key expiration must be in the future");
     }
 
+    const now = new Date();
+    if (
+      (await this.repository.countActiveByTenant(tenantId, now)) >=
+      this.maxActiveKeys
+    ) {
+      throw new HttpException(
+        `A workspace can have at most ${this.maxActiveKeys} active API keys. Revoke or expire a key before creating another.`,
+        HttpStatus.CONFLICT,
+      );
+    }
+
     await this.consumeCreationQuota(tenantId);
 
     const key = `sg_live_${randomBytes(32).toString("base64url")}`;
@@ -101,7 +109,7 @@ export class ApiKeyManagementService {
         expiresAt,
       },
       this.maxActiveKeys,
-      new Date(),
+      now,
     );
     if (!created) {
       throw new HttpException(
@@ -171,12 +179,6 @@ export class ApiKeyManagementService {
         error.getStatus() === HttpStatus.TOO_MANY_REQUESTS
       ) {
         throw error;
-      }
-      if (this.isProduction) {
-        throw new ServiceUnavailableException(
-          "API key creation limits are temporarily unavailable",
-          { cause: error },
-        );
       }
       this.consumeLocalQuota(key);
     }

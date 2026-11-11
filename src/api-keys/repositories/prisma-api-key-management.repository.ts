@@ -40,6 +40,17 @@ export class PrismaApiKeyManagementRepository implements IApiKeyManagementReposi
     });
   }
 
+  countActiveByTenant(tenantId: string, now: Date): Promise<number> {
+    return this.prisma.apiKey.count({
+      where: {
+        tenantId,
+        isActive: true,
+        revokedAt: null,
+        OR: [{ expiresAt: null }, { expiresAt: { gt: now } }],
+      },
+    });
+  }
+
   create(
     data: {
       keyHash: string;

@@ -8,6 +8,9 @@ describe("ApiKeyCacheService", () => {
     const redis = {
       get: jest.fn<RedisService["get"]>().mockResolvedValue(getValue),
       set: jest.fn<RedisService["set"]>().mockResolvedValue(undefined),
+      setIfAbsent: jest
+        .fn<RedisService["setIfAbsent"]>()
+        .mockResolvedValue(true),
       delete: jest.fn<RedisService["delete"]>().mockResolvedValue(undefined),
     };
     const config = {
@@ -30,7 +33,7 @@ describe("ApiKeyCacheService", () => {
 
     await service.set("hash", value);
 
-    expect(redis.set).toHaveBeenCalledWith(
+    expect(redis.setIfAbsent).toHaveBeenCalledWith(
       "apikey:hash",
       JSON.stringify(value),
       30,
@@ -49,6 +52,10 @@ describe("ApiKeyCacheService", () => {
 
     await service.invalidate("hash");
 
-    expect(redis.delete).toHaveBeenCalledWith("apikey:hash");
+    expect(redis.set).toHaveBeenCalledWith(
+      "apikey:hash",
+      "__revoked__",
+      60,
+    );
   });
 });

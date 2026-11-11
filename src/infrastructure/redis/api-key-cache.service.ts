@@ -16,6 +16,7 @@ export interface CachedApiKey {
  */
 @Injectable()
 export class ApiKeyCacheService {
+  private readonly revokedMarker = "__revoked__";
   private readonly ttlSeconds: number;
 
   constructor(
@@ -31,7 +32,7 @@ export class ApiKeyCacheService {
 
   async get(keyHash: string): Promise<CachedApiKey | null> {
     const raw = await this.redis.get(this.cacheKey(keyHash));
-    if (!raw) return null;
+    if (!raw || raw === this.revokedMarker) return null;
 
     try {
       const parsed = JSON.parse(raw) as Partial<CachedApiKey>;
@@ -55,7 +56,7 @@ export class ApiKeyCacheService {
   }
 
   async set(keyHash: string, value: CachedApiKey): Promise<void> {
-    await this.redis.set(
+    await this.redis.setIfAbsent(
       this.cacheKey(keyHash),
       JSON.stringify(value),
       this.ttlSeconds,
@@ -63,7 +64,11 @@ export class ApiKeyCacheService {
   }
 
   async invalidate(keyHash: string): Promise<void> {
-    await this.redis.delete(this.cacheKey(keyHash));
+    await this.redis.set(
+      this.cacheKey(keyHash),
+      this.revokedMarker,
+      this.ttlSeconds * 2,
+    );
   }
 
   private cacheKey(keyHash: string): string {
