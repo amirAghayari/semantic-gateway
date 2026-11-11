@@ -181,6 +181,7 @@ export class AuthController {
   @Get("verify-email")
   @AuthRateLimit({ limit: 10, windowSeconds: 15 * 60 })
   @Header("Cache-Control", "no-store")
+  @Header("Referrer-Policy", "no-referrer")
   @ApiOperation({ summary: "Verify an email address from an email link" })
   @ApiQuery({
     name: "token",
@@ -203,8 +204,31 @@ export class AuthController {
       return;
     }
 
+    const escapedToken = escapeHtml(tokenValue);
+    this.sendHtml(
+      response,
+      200,
+      "Verify your email",
+      `<p>Confirm that you want to verify this email address.</p>
+      <form method="post" action="/api/auth/verify-email/form">
+        <input type="hidden" name="token" value="${escapedToken}" />
+        <button type="submit">Verify email</button>
+      </form>`,
+    );
+  }
+
+  @Post("verify-email/form")
+  @AuthRateLimit({ limit: 10, windowSeconds: 15 * 60 })
+  @HttpCode(HttpStatus.OK)
+  @Header("Cache-Control", "no-store")
+  @Header("Referrer-Policy", "no-referrer")
+  @ApiOperation({ summary: "Confirm email verification from the email page" })
+  async confirmEmailVerificationForm(
+    @Body() body: VerifyEmailDto,
+    @Res() response: Response,
+  ) {
     try {
-      await this.authService.verifyEmail(tokenValue);
+      await this.authService.verifyEmail(body.token);
       this.sendHtml(
         response,
         200,
