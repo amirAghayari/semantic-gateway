@@ -6,7 +6,7 @@ import type {
   EmailSender,
   PasswordResetEmail,
   VerificationEmail,
-} from "./interfaces/email-sender.interface.js";
+} from "../../auth/interfaces/email-sender.interface.js";
 
 @Injectable()
 export class SmtpEmailSender implements EmailSender {

@@ -5,7 +5,7 @@ import { ACCESS_TOKEN_TTL_SECONDS } from "./auth.constants.js";
 import { AuthController } from "./auth.controller.js";
 import { AuthService } from "./services/auth.service.js";
 import { EMAIL_SENDER } from "./interfaces/email-sender.interface.js";
-import { SmtpEmailSender } from "./smtp-email.sender.js";
+import { SmtpEmailSender } from "../infrastructure/email/smtp-email.sender.js";
 import { PasswordRecoveryService } from "./services/password-recovery.service.js";
 import { PrismaModule } from "../infrastructure/prisma/prisma.module.js";
 import { PrismaUserRepository } from "./repositories/prisma-user.repository.js";
