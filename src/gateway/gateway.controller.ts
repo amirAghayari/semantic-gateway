@@ -12,6 +12,8 @@ import { GatewayQueryDto } from "./dtos/gateway-query.dto.js";
 import { GatewayService } from "./gateway.service.js";
 import { ApiKeyGuard, type GatewayIdentity } from "./api-key.guard.js";
 import {
+  ApiBadRequestResponse,
+  ApiBody,
   ApiOperation,
   ApiResponse,
   ApiSecurity,
@@ -35,8 +37,17 @@ export class GatewayController {
   @ApiOperation({
     summary: "Process LLM prompt via Semantic Cache or Provider",
   })
+  @ApiBody({
+    type: GatewayQueryDto,
+    required: true,
+    description:
+      "Send a JSON object containing only `prompt`. Unknown fields are rejected.",
+  })
   @ApiResponse({ status: 200, description: "Query processed successfully." })
-  @ApiResponse({ status: 400, description: "Invalid input DTO." })
+  @ApiBadRequestResponse({
+    description:
+      "Invalid request body: prompt must be a non-empty string up to 4000 characters; unknown fields are rejected.",
+  })
   @ApiResponse({ status: 401, description: "Missing or invalid API key." })
   processQuery(@Body() body: GatewayQueryDto, @Req() request: GatewayRequest) {
     return this.gatewayService.processRequest(

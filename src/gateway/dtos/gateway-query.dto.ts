@@ -8,7 +8,7 @@ export class GatewayQueryDto {
     required: true,
     example: "What is semantic caching in LLM gateways?",
     description:
-      "The user prompt to process. Leading and trailing whitespace is removed.",
+      "The only accepted request field. Leading and trailing whitespace is removed before processing.",
     minLength: 1,
     maxLength: 4000,
   })
