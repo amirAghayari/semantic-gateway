@@ -127,6 +127,7 @@ export class GatewayService {
     });
     const persistedPrompt = this.storePrompts ? normalizedPrompt : null;
 
+    // Generate a hot cache key based on the cache context and prompt hash. This key is used to check for a cached response in Redis before proceeding with embedding generation and semantic cache lookup.
     const hotCacheKey = this.cacheContextService.hotKey(
       cacheContext,
       normalizedPrompt,

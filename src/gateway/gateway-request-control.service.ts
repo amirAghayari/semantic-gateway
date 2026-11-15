@@ -1,3 +1,9 @@
+// Controls incoming Gateway requests by handling rate limiting,
+// concurrency limits, and duplicate request prevention.
+
+// Uses Redis for distributed request coordination
+// and local memory as a fallback in non-production environments.
+
 import {
   HttpException,
   Inject,
@@ -23,8 +29,8 @@ const COALESCING_POLL_MS = 100;
 
 @Injectable()
 export class GatewayRequestControlService {
-  private readonly localRateLimits = new Map<string, LocalCounter>();
-  private readonly localConcurrency = new Map<string, number>();
+  private readonly localRateLimits = new Map<string, LocalCounter>(); //Stores the number of requests for each apiKey
+  private readonly localConcurrency = new Map<string, number>(); //Number of requests being processed each apiKey
   private readonly requestLimit: number;
   private readonly requestWindowSeconds: number;
   private readonly maxConcurrentRequests: number;
@@ -65,10 +71,10 @@ export class GatewayRequestControlService {
 
   async execute<T>(
     apiKeyId: string,
-    coalescingKey: string,
+    coalescingKey: string, // Unique key for coalescing duplicate requests (e.g., a hash of the prompt)
     readCachedResponse: () => Promise<string | null>,
-    mapCachedResponse: (response: string) => Promise<T>,
-    work: () => Promise<T>,
+    mapCachedResponse: (response: string) => Promise<T>, // Maps the cached response string to the desired return type
+    work: () => Promise<T>, // The actual work to be done if no cached response is found
   ): Promise<T> {
     await this.consumeRequestQuota(apiKeyId);
     const releaseConcurrency = await this.acquireConcurrency(apiKeyId);
@@ -86,10 +92,12 @@ export class GatewayRequestControlService {
         work,
       );
     } finally {
+      // Release the concurrency slot after processing the request, regardless of success or failure
       await releaseConcurrency();
     }
   }
 
+  // checks if the apiKey has exceeded the request limit within the configured time window. If the limit is exceeded, it throws a GatewayRateLimitException. If Redis is unavailable, it falls back to local in-memory rate limiting for non-production environments.
   private async consumeRequestQuota(apiKeyId: string): Promise<void> {
     const key = `gw:rate:${apiKeyId}`;
     try {
@@ -122,6 +130,7 @@ export class GatewayRequestControlService {
     }
   }
 
+  // Acquires a concurrency slot for the given apiKeyId. If the maximum number of concurrent requests is reached, it throws a GatewayRateLimitException. If Redis is unavailable, it falls back to local in-memory concurrency control for non-production environments. Returns a function that releases the acquired concurrency slot when called
   private async acquireConcurrency(
     apiKeyId: string,
   ): Promise<() => Promise<void>> {
@@ -143,6 +152,7 @@ export class GatewayRequestControlService {
         );
       }
 
+      //
       const renewal = setInterval(
         () => {
           void this.redis
@@ -186,6 +196,7 @@ export class GatewayRequestControlService {
     }
   }
 
+  // Runs the provided work function while ensuring that duplicate requests with the same coalescing key are coalesced. It first attempts to acquire a lock in Redis for the given coalescing key. If the lock is acquired, it checks for a cached response and either returns it or executes the work function. If the lock is not acquired, it polls for a cached response until a deadline is reached. If no cached response is found within the deadline, it throws a ServiceUnavailableException.
   private async runCoalesced<T>(
     key: string,
     readCachedResponse: () => Promise<string | null>,

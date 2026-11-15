@@ -9,6 +9,7 @@ export interface CacheContext {
   generationParameters: Record<string, number | string | boolean | null>;
 }
 
+// Sorts object keys and processes nested objects and arrays
 function canonicalize(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(canonicalize);
   if (value !== null && typeof value === "object") {
