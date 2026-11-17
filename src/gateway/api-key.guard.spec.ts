@@ -39,7 +39,9 @@ describe("ApiKeyGuard", () => {
       .fn<PrismaService["apiKey"]["update"]>()
       .mockResolvedValue({ id: "key-id" } as never);
     const cache = {
-      get: jest.fn<ApiKeyCacheService["get"]>().mockResolvedValue(null),
+      get: jest
+        .fn<ApiKeyCacheService["get"]>()
+        .mockResolvedValue({ status: "miss" }),
       set: jest.fn<ApiKeyCacheService["set"]>().mockResolvedValue(undefined),
       invalidate: jest
         .fn<ApiKeyCacheService["invalidate"]>()
@@ -93,7 +95,9 @@ describe("ApiKeyGuard", () => {
       .fn<PrismaService["apiKey"]["update"]>()
       .mockResolvedValue({ id: "key-id" } as never);
     const cache = {
-      get: jest.fn<ApiKeyCacheService["get"]>().mockResolvedValue(null),
+      get: jest
+        .fn<ApiKeyCacheService["get"]>()
+        .mockResolvedValue({ status: "miss" }),
       set: jest.fn<ApiKeyCacheService["set"]>().mockResolvedValue(undefined),
       invalidate: jest
         .fn<ApiKeyCacheService["invalidate"]>()
@@ -114,14 +118,19 @@ describe("ApiKeyGuard", () => {
 
   it("uses cached key metadata without querying the database", async () => {
     const findUnique = jest.fn<PrismaService["apiKey"]["findUnique"]>();
-    const update = jest.fn<PrismaService["apiKey"]["update"]>();
+    const update = jest
+      .fn<PrismaService["apiKey"]["update"]>()
+      .mockResolvedValue({ id: "key-id" } as never);
     const cache = {
       get: jest.fn<ApiKeyCacheService["get"]>().mockResolvedValue({
-        id: "key-id",
-        userId: "user-id",
-        tenantId: "tenant-id",
-        cacheScope: "tenant",
-        expiresAt: null,
+        status: "hit",
+        apiKey: {
+          id: "key-id",
+          userId: "user-id",
+          tenantId: "tenant-id",
+          cacheScope: "tenant",
+          expiresAt: null,
+        },
       }),
       set: jest.fn<ApiKeyCacheService["set"]>().mockResolvedValue(undefined),
       invalidate: jest
@@ -154,11 +163,14 @@ describe("ApiKeyGuard", () => {
       .mockResolvedValue(undefined);
     const cache = {
       get: jest.fn<ApiKeyCacheService["get"]>().mockResolvedValue({
-        id: "key-id",
-        userId: "user-id",
-        tenantId: null,
-        cacheScope: "tenant",
-        expiresAt: null,
+        status: "hit",
+        apiKey: {
+          id: "key-id",
+          userId: "user-id",
+          tenantId: null,
+          cacheScope: "tenant",
+          expiresAt: null,
+        },
       }),
       set: jest.fn<ApiKeyCacheService["set"]>().mockResolvedValue(undefined),
       invalidate,
@@ -175,5 +187,30 @@ describe("ApiKeyGuard", () => {
       UnauthorizedException,
     );
     expect(invalidate).toHaveBeenCalled();
+  });
+
+  it("rejects revoked keys from the cache without querying the database", async () => {
+    const findUnique = jest.fn<PrismaService["apiKey"]["findUnique"]>();
+    const cache = {
+      get: jest
+        .fn<ApiKeyCacheService["get"]>()
+        .mockResolvedValue({ status: "revoked" }),
+      set: jest.fn<ApiKeyCacheService["set"]>().mockResolvedValue(undefined),
+      invalidate: jest
+        .fn<ApiKeyCacheService["invalidate"]>()
+        .mockResolvedValue(undefined),
+    };
+    const guard = new ApiKeyGuard(
+      { apiKey: { findUnique } } as unknown as PrismaService,
+      cache as unknown as ApiKeyCacheService,
+    );
+    const { context } = createContext(
+      "sg_live_0123456789012345678901234567890123456789012",
+    );
+
+    await expect(guard.canActivate(context)).rejects.toBeInstanceOf(
+      UnauthorizedException,
+    );
+    expect(findUnique).not.toHaveBeenCalled();
   });
 });

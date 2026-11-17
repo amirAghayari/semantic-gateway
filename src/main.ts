@@ -13,9 +13,8 @@ async function bootstrap() {
   const app = await NestFactory.create(AppModule, { bufferLogs: true });
   app.useLogger(app.get(Logger));
   const config = app.get(ConfigService);
-  const trustProxy = parseTrustProxy(
-    config.get<string | number>("TRUST_PROXY"),
-  );
+  // ConfigModule validates TRUST_PROXY into `number | false` already.
+  const trustProxy = config.get<number | false>("TRUST_PROXY", false);
   if (trustProxy !== false) {
     app.getHttpAdapter().getInstance().set("trust proxy", trustProxy);
   }
@@ -70,19 +69,9 @@ async function bootstrap() {
   app.get(Logger).log(`Application listening on port ${port}`, "Bootstrap");
 }
 
-function parseTrustProxy(value: unknown): number | false {
-  if (
-    value === undefined ||
-    value === null ||
-    value === "" ||
-    value === false ||
-    value === "false"
-  ) {
-    return false;
-  }
-  if (value === true || value === "true") return 1;
-  const hops = Number(value);
-  return Number.isSafeInteger(hops) && hops >= 0 ? hops : false;
-}
-
-void bootstrap();
+void bootstrap().catch((error: unknown) => {
+  // The Nest logger may not exist yet; make startup failures explicit instead
+  // of surfacing as an unhandled promise rejection.
+  console.error("Failed to start Semantic Gateway:", error);
+  process.exit(1);
+});

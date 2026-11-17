@@ -70,9 +70,14 @@ export class ApiKeyManagementService {
     );
   }
 
-  async list(tenantId: string, userId: string): Promise<ApiKeyListItem[]> {
+  async list(
+    tenantId: string,
+    userId: string,
+    limit = 100,
+  ): Promise<ApiKeyListItem[]> {
     await this.assertCanManageKeys(tenantId, userId);
-    return this.repository.listByTenant(tenantId);
+    const safeLimit = Math.min(Math.max(Math.trunc(limit), 1), 200);
+    return this.repository.listByTenant(tenantId, safeLimit);
   }
 
   async create(
@@ -119,7 +124,7 @@ export class ApiKeyManagementService {
     const created = await this.repository.create(
       {
         keyHash: this.hashKey(key),
-        keyPrefix: key.slice(0, 15),
+        keyPrefix: key.slice(0, 12),
         name: input.name.trim(),
         cacheScope,
         tenantId,
@@ -224,6 +229,9 @@ export class ApiKeyManagementService {
     fallback: number,
   ): number {
     const value = Number(config.get<string>(name, String(fallback)));
-    return Number.isSafeInteger(value) && value > 0 ? value : fallback;
+    if (!Number.isSafeInteger(value) || value <= 0) {
+      throw new Error(`${name} must be a positive safe integer`);
+    }
+    return value;
   }
 }

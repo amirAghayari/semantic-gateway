@@ -1,6 +1,7 @@
 import {
   BadRequestException,
   BadGatewayException,
+  GatewayTimeoutException,
   HttpException,
   Inject,
   Injectable,
@@ -48,6 +49,15 @@ export interface GatewayResult {
   latencyMs: number;
 }
 
+// pgvector stores vector(1536); switching to a model with another dimension
+// requires a migration and re-embedding, so warn loudly at boot.
+const KNOWN_1536_DIMENSION_MODELS = new Set([
+  "text-embedding-3-small",
+  "text-embedding-ada-002",
+  "openai/text-embedding-3-small",
+  "openai/text-embedding-ada-002",
+]);
+
 @Injectable()
 export class GatewayService {
   private readonly similarityThreshold: number;
@@ -89,6 +99,15 @@ export class GatewayService {
     }
 
     this.embeddingModel = getEmbeddingModel(configService);
+    if (!KNOWN_1536_DIMENSION_MODELS.has(this.embeddingModel)) {
+      this.logger.warn(
+        {
+          embeddingModel: this.embeddingModel,
+          dimensions: EMBEDDING_DIMENSIONS,
+        },
+        "Configured embedding model is not in the known 1536-dimension list; the semantic_cache vector column and EMBEDDING_DIMENSIONS must be migrated together before using a model with a different size",
+      );
+    }
     this.completionSettings = getCompletionSettings(configService);
 
     const storePrompts = configService.get<string | boolean>(
@@ -124,14 +143,53 @@ export class GatewayService {
     if (!normalizedPrompt) {
       throw new BadRequestException("Prompt cannot be empty");
     }
-
-    const startedAt = performance.now();
-    const promptHash = this.hashPrompt(normalizedPrompt);
     if (selection.model && !selection.provider) {
       throw new BadRequestException(
         "Provider must be specified when selecting a model",
       );
     }
+
+    const startedAt = performance.now();
+    // Hash the exact text that is sent to the embedding provider so cache keys
+    // and cached vectors cannot drift apart on whitespace normalisation.
+    const embeddingInput = this.normalizeForEmbedding(normalizedPrompt);
+    const promptHash = this.hashPrompt(embeddingInput);
+
+    try {
+      const result = await this.dispatchRequest({
+        normalizedPrompt,
+        embeddingInput,
+        promptHash,
+        identity,
+        selection,
+        startedAt,
+      });
+      this.metrics.recordSuccess(result, this.elapsedMs(startedAt));
+      return result;
+    } catch (error) {
+      // Includes failures before the provider call (missing credentials,
+      // unsupported model selection) so metrics do not under-report.
+      this.metrics.recordFailure(this.elapsedMs(startedAt));
+      throw error;
+    }
+  }
+
+  private async dispatchRequest(input: {
+    normalizedPrompt: string;
+    embeddingInput: string;
+    promptHash: string;
+    identity: GatewayIdentity;
+    selection: { provider?: CompletionProviderName; model?: string };
+    startedAt: number;
+  }): Promise<GatewayResult> {
+    const {
+      normalizedPrompt,
+      embeddingInput,
+      promptHash,
+      identity,
+      selection,
+      startedAt,
+    } = input;
 
     const completionProviderName =
       selection.provider ??
@@ -171,165 +229,158 @@ export class GatewayService {
     // scopes, or settings can never collide in Redis.
     const hotCacheKey = this.cacheContextService.hotKey(
       cacheContext,
-      normalizedPrompt,
+      embeddingInput,
     );
 
-    try {
-      const result = await this.requestControl.execute<GatewayResult>(
-        identity.apiKeyId,
-        `gw:singleflight:${hotCacheKey}`,
-        () => this.readHotCache(hotCacheKey),
-        async (response) => {
-          // The request-control layer supplies the cached text; this callback
-          // adds Gateway metadata and records the hit without blocking the response.
-          const latencyMs = this.elapsedMs(startedAt);
-          this.logger.info({ latencyMs }, "Redis hot cache hit");
-          void this.persistBestEffort("hot cache hit log", [
+    return this.requestControl.execute<GatewayResult>(
+      identity.apiKeyId,
+      `gw:singleflight:${hotCacheKey}`,
+      () => this.readHotCache(hotCacheKey),
+      async (response) => {
+        // The request-control layer supplies the cached text; this callback
+        // adds Gateway metadata and records the hit without blocking the response.
+        const latencyMs = this.elapsedMs(startedAt);
+        this.logger.info({ latencyMs }, "Redis hot cache hit");
+        void this.persistBestEffort("hot cache hit log", [
+          [
+            "write request log",
+            () =>
+              this.requestLogService.write({
+                apiKeyId: identity.apiKeyId,
+                tenantId: identity.tenantId,
+                prompt: persistedPrompt,
+                promptHash,
+                isCacheHit: true,
+                similarity: null,
+                cacheId: null,
+                latencyMs,
+              }),
+          ],
+        ]);
+        return {
+          source: "cache",
+          cacheType: "hot",
+          similarity: null,
+          response,
+          latencyMs,
+        };
+      },
+      async () => {
+        // Keep the current stage for accurate error classification and logging
+        // if any provider or persistence operation fails.
+        let stage = "cache_lookup";
+
+        try {
+          // Exact repeats are resolved from the prompt-hash index before any
+          // embedding is generated, so the common retry path costs one indexed
+          // lookup instead of an embedding call plus a vector scan.
+          const exact = await this.gatewayRepository.findExactCache(
+            promptHash,
+            cacheContext,
+          );
+          if (exact) {
+            return await this.handleCacheHit({
+              cached: exact,
+              promptHash,
+              persistedPrompt,
+              identity,
+              hotCacheKey,
+              startedAt,
+            });
+          }
+
+          stage = "embedding_provider";
+          const embedding = await this.embeddingCache.getOrGenerate(
+            this.embeddingModel,
+            promptHash,
+            EMBEDDING_DIMENSIONS,
+            () => this.llmProvider.generateEmbedding(embeddingInput),
+          );
+          if (embedding.length !== EMBEDDING_DIMENSIONS) {
+            throw new LlmProviderException(
+              `Embedding provider returned ${embedding.length} dimensions; expected ${EMBEDDING_DIMENSIONS}`,
+              this.llmProvider.providerName,
+            );
+          }
+
+          stage = "cache_lookup";
+          const cached = await this.gatewayRepository.findSimilarCache(
+            embedding,
+            this.similarityThreshold,
+            cacheContext,
+          );
+          if (cached) {
+            return await this.handleCacheHit({
+              cached,
+              promptHash,
+              persistedPrompt,
+              identity,
+              hotCacheKey,
+              startedAt,
+            });
+          }
+
+          stage = "completion_provider";
+          return await this.handleCacheMiss({
+            prompt: normalizedPrompt,
+            persistedPrompt,
+            promptHash,
+            identity,
+            embedding,
+            completionProvider,
+            completionProviderName,
+            completionApiKey: userCredential?.apiKey,
+            completionModel,
+            cacheContext,
+            startedAt,
+            hotCacheKey,
+          });
+        } catch (error) {
+          const failure = this.classifyFailure(error, stage);
+          this.logger.error(
+            {
+              err: error,
+              stage,
+              category: failure.category,
+              errorCode: failure.errorCode,
+              statusCode: failure.statusCode,
+              latencyMs: this.elapsedMs(startedAt),
+            },
+            "Gateway request failed at stage",
+          );
+
+          void this.persistBestEffort("failed request log", [
             [
-              "write request log",
+              "write failure request log",
               () =>
                 this.requestLogService.write({
                   apiKeyId: identity.apiKeyId,
                   tenantId: identity.tenantId,
                   prompt: persistedPrompt,
                   promptHash,
-                  isCacheHit: true,
+                  isCacheHit: false,
                   similarity: null,
                   cacheId: null,
-                  latencyMs,
+                  latencyMs: this.elapsedMs(startedAt),
+                  provider:
+                    stage === "completion_provider"
+                      ? completionProviderName
+                      : this.llmProvider.providerName,
+                  completionModel:
+                    stage === "completion_provider"
+                      ? completionModel
+                      : undefined,
+                  errorStage: stage,
+                  errorCode: failure.errorCode,
+                  errorType: failure.errorType,
+                  statusCode: failure.statusCode,
                 }),
             ],
           ]);
-          return {
-            source: "cache",
-            cacheType: "hot",
-            similarity: null,
-            response,
-            latencyMs,
-          };
-        },
-        async () => {
-          // Keep the current stage for accurate error classification and logging
-          // if any provider or persistence operation fails.
-          let stage = "cache_lookup";
-
-          try {
-            // Exact repeats are resolved from the prompt-hash index before any
-            // embedding is generated, so the common retry path costs one indexed
-            // lookup instead of an embedding call plus a vector scan.
-            const exact = await this.gatewayRepository.findExactCache(
-              promptHash,
-              cacheContext,
-            );
-            if (exact) {
-              return await this.handleCacheHit({
-                cached: exact,
-                promptHash,
-                persistedPrompt,
-                identity,
-                hotCacheKey,
-                startedAt,
-              });
-            }
-
-            stage = "embedding_provider";
-            const embedding = await this.embeddingCache.getOrGenerate(
-              this.embeddingModel,
-              promptHash,
-              EMBEDDING_DIMENSIONS,
-              () => this.llmProvider.generateEmbedding(normalizedPrompt),
-            );
-            if (embedding.length !== EMBEDDING_DIMENSIONS) {
-              throw new LlmProviderException(
-                `Embedding provider returned ${embedding.length} dimensions; expected ${EMBEDDING_DIMENSIONS}`,
-                this.llmProvider.providerName,
-              );
-            }
-
-            stage = "cache_lookup";
-            const cached = await this.gatewayRepository.findSimilarCache(
-              embedding,
-              this.similarityThreshold,
-              cacheContext,
-            );
-            if (cached) {
-              return await this.handleCacheHit({
-                cached,
-                promptHash,
-                persistedPrompt,
-                identity,
-                hotCacheKey,
-                startedAt,
-              });
-            }
-
-            stage = "completion_provider";
-            return await this.handleCacheMiss({
-              prompt: normalizedPrompt,
-              persistedPrompt,
-              promptHash,
-              identity,
-              embedding,
-              completionProvider,
-              completionProviderName,
-              completionApiKey: userCredential?.apiKey,
-              completionModel,
-              cacheContext,
-              startedAt,
-              hotCacheKey,
-            });
-          } catch (error) {
-            const failure = this.classifyFailure(error, stage);
-            this.logger.error(
-              {
-                err: error,
-                stage,
-                category: failure.category,
-                errorCode: failure.errorCode,
-                statusCode: failure.statusCode,
-                latencyMs: this.elapsedMs(startedAt),
-              },
-              "Gateway request failed at stage",
-            );
-
-            void this.persistBestEffort("failed request log", [
-              [
-                "write failure request log",
-                () =>
-                  this.requestLogService.write({
-                    apiKeyId: identity.apiKeyId,
-                    tenantId: identity.tenantId,
-                    prompt: persistedPrompt,
-                    promptHash,
-                    isCacheHit: false,
-                    similarity: null,
-                    cacheId: null,
-                    latencyMs: this.elapsedMs(startedAt),
-                    provider:
-                      stage === "completion_provider"
-                        ? completionProviderName
-                        : this.llmProvider.providerName,
-                    completionModel:
-                      stage === "completion_provider"
-                        ? completionModel
-                        : undefined,
-                    errorStage: stage,
-                    errorCode: failure.errorCode,
-                    errorType: failure.errorType,
-                    statusCode: failure.statusCode,
-                  }),
-              ],
-            ]);
-            throw this.toPublicException(error);
-          }
-        },
-      );
-      this.metrics.recordSuccess(result, this.elapsedMs(startedAt));
-      return result;
-    } catch (error) {
-      this.metrics.recordFailure(this.elapsedMs(startedAt));
-      throw error;
-    }
+          throw this.toPublicException(error);
+        }
+      },
+    );
   }
 
   private async readHotCache(key: string): Promise<string | null> {
@@ -350,6 +401,13 @@ export class GatewayService {
 
   private hashPrompt(prompt: string): string {
     return createHash("sha256").update(prompt).digest("hex");
+  }
+
+  private normalizeForEmbedding(prompt: string): string {
+    // Embedding providers flatten line breaks before sending the text upstream.
+    // Normalise once here so the prompt hash, the cached vector and the actual
+    // provider input always describe the same string.
+    return prompt.replace(/\r\n?/g, "\n").replace(/\n/g, " ");
   }
 
   private async handleCacheHit(input: {
@@ -561,7 +619,12 @@ export class GatewayService {
       statusCode = error.getStatus();
     } else if (error instanceof LlmProviderException) {
       category = "provider";
-      statusCode = error.retryable ? 503 : 502;
+      statusCode =
+        error.statusCode === 408 || error.statusCode === 504
+          ? 504
+          : error.retryable
+            ? 503
+            : 502;
     } else if (error instanceof TypeError) {
       category = "network";
       statusCode = 502;
@@ -585,6 +648,20 @@ export class GatewayService {
   private toPublicException(error: unknown): unknown {
     if (error instanceof HttpException) return error;
     if (error instanceof LlmProviderException) {
+      // Client-side provider errors (bad model, missing resource) are not
+      // gateway outages; surface them as 400 without leaking provider text.
+      if (
+        error.statusCode === 400 ||
+        error.statusCode === 404 ||
+        error.statusCode === 422
+      ) {
+        return new BadRequestException(
+          "The LLM provider rejected the request parameters",
+        );
+      }
+      if (error.statusCode === 408 || error.statusCode === 504) {
+        return new GatewayTimeoutException("The LLM provider timed out");
+      }
       return error.retryable
         ? new ServiceUnavailableException(
             "LLM provider is temporarily unavailable",

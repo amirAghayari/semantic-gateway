@@ -7,6 +7,9 @@ import {
 } from "../gateway-models.config.js";
 import { LlmProviderException } from "../errors/llm-provider.exception.js";
 import type { ProviderModel } from "../interfaces/llm-provider.interface.js";
+import { tokenLimitOptions } from "./token-limit.js";
+
+const NON_CHAT_MODEL_PATTERN = /embedding/i;
 
 type EmbeddingResponse = {
   data?: Array<{ embedding?: unknown }>;
@@ -117,7 +120,10 @@ export class OpenRouterLlmProvider implements ILLMProvider {
         ],
         temperature: options.temperature ?? this.completionSettings.temperature,
         top_p: options.topP ?? this.completionSettings.topP,
-        max_tokens: options.maxTokens ?? this.completionSettings.maxTokens,
+        ...tokenLimitOptions(
+          options.model ?? this.completionSettings.model,
+          options.maxTokens ?? this.completionSettings.maxTokens,
+        ),
       },
       this.chatTimeoutMs,
       this.requireApiKey(options.apiKey ?? this.apiKey),
@@ -164,7 +170,7 @@ export class OpenRouterLlmProvider implements ILLMProvider {
       throw new LlmProviderException(
         `OpenRouter network request failed: ${message}`,
         "openrouter",
-        undefined,
+        this.isTimeout(error) ? 504 : undefined,
         true,
       );
     }
@@ -194,7 +200,7 @@ export class OpenRouterLlmProvider implements ILLMProvider {
       throw new LlmProviderException(
         `OpenRouter network request failed: ${message}`,
         "openrouter",
-        undefined,
+        this.isTimeout(error) ? 504 : undefined,
         true,
       );
     }
@@ -220,6 +226,7 @@ export class OpenRouterLlmProvider implements ILLMProvider {
       return result.data
         .map((item) => item.id)
         .filter((id): id is string => typeof id === "string")
+        .filter((id) => !NON_CHAT_MODEL_PATTERN.test(id))
         .map((id) => ({ id }))
         .sort((left, right) => left.id.localeCompare(right.id));
     } catch (error) {
@@ -240,6 +247,13 @@ export class OpenRouterLlmProvider implements ILLMProvider {
       throw new Error(`${key} must be a positive number`);
     }
     return timeout;
+  }
+
+  private isTimeout(error: unknown): boolean {
+    return (
+      error instanceof Error &&
+      (error.name === "TimeoutError" || error.name === "AbortError")
+    );
   }
 
   private async openRouterRequest<T>(
@@ -269,7 +283,7 @@ export class OpenRouterLlmProvider implements ILLMProvider {
       throw new LlmProviderException(
         `OpenRouter network request failed: ${message}`,
         "openrouter",
-        undefined,
+        this.isTimeout(error) ? 504 : undefined,
         true,
       );
     }

@@ -1,13 +1,17 @@
 import {
   Body,
   Controller,
+  DefaultValuePipe,
   Delete,
   Get,
+  Header,
   HttpCode,
   HttpStatus,
   Param,
+  ParseIntPipe,
   ParseUUIDPipe,
   Post,
+  Query,
   Res,
   UseGuards,
 } from "@nestjs/common";
@@ -35,12 +39,14 @@ export class ApiKeyManagementController {
   constructor(private readonly apiKeys: ApiKeyManagementService) {}
 
   @Get()
+  @Header("Cache-Control", "no-store")
   @ApiOperation({ summary: "List API keys for a workspace" })
   list(
     @Param("tenantId", ParseUUIDPipe) tenantId: string,
     @CurrentUser() user: AuthenticatedUser,
+    @Query("limit", new DefaultValuePipe(100), ParseIntPipe) limit: number,
   ) {
-    return this.apiKeys.list(tenantId, user.sub);
+    return this.apiKeys.list(tenantId, user.sub, limit);
   }
 
   @Post()

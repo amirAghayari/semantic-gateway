@@ -217,6 +217,20 @@ export class ProviderCredentialsService {
 
     const providerId = this.toProviderId(provider);
     const scopeKey = this.scopeKey(scope);
+    const previousDefaultModel =
+      (
+        await this.prisma.providerCredential.findUnique({
+          where: { scopeKey_provider: { scopeKey, provider: providerId } },
+          select: { defaultModel: true },
+        })
+      )?.defaultModel ?? null;
+    // Keep the saved default when the replacement key can still use it; only
+    // force a reselection when the model is no longer available.
+    const preservedDefaultModel =
+      previousDefaultModel &&
+      models.some((model) => model.id === previousDefaultModel)
+        ? previousDefaultModel
+        : null;
     const encryptedApiKey = this.encryption.encrypt(
       apiKey,
       this.credentialContext(scope, provider),
@@ -230,14 +244,13 @@ export class ProviderCredentialsService {
         provider: providerId,
         encryptedApiKey,
         keyHint: apiKey.slice(-4),
+        defaultModel: preservedDefaultModel,
       },
       update: {
         userId: actorUserId,
         encryptedApiKey,
         keyHint: apiKey.slice(-4),
-        // A replaced key may not have access to the previous default model, so
-        // force an explicit reselection instead of failing later at runtime.
-        defaultModel: null,
+        defaultModel: preservedDefaultModel,
       },
       select: SUMMARY_SELECT,
     });

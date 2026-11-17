@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   Body,
   Controller,
   Header,
@@ -19,7 +20,6 @@ import {
   ApiSecurity,
   ApiTags,
 } from "@nestjs/swagger";
-import { BadRequestException } from "@nestjs/common";
 
 interface GatewayRequest {
   gatewayIdentity: GatewayIdentity;

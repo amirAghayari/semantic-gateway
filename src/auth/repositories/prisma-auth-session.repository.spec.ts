@@ -15,6 +15,7 @@ describe("PrismaAuthSessionRepository.rotate", () => {
     };
   };
   let repository: PrismaAuthSessionRepository;
+  let sessionQueries: { findMany: TestMock; updateMany: TestMock };
 
   const input = (now: Date) => ({
     id: "session-1",
@@ -34,9 +35,14 @@ describe("PrismaAuthSessionRepository.rotate", () => {
         create: createMock().mockResolvedValue({}),
       },
     };
+    sessionQueries = {
+      findMany: createMock(),
+      updateMany: createMock(),
+    };
     repository = new PrismaAuthSessionRepository({
       $transaction: (callback: (client: typeof tx) => Promise<unknown>) =>
         callback(tx),
+      authSession: sessionQueries,
     } as unknown as PrismaService);
   });
 
@@ -90,5 +96,26 @@ describe("PrismaAuthSessionRepository.rotate", () => {
 
     await expect(repository.rotate(input(now))).resolves.toBe(false);
     expect(tx.authSession.create).not.toHaveBeenCalled();
+  });
+
+  it("revokes sessions beyond the per-user cap", async () => {
+    const now = new Date("2026-11-17T10:00:00.000Z");
+    sessionQueries.findMany.mockResolvedValue([
+      { id: "old-1" },
+      { id: "old-2" },
+    ]);
+
+    await repository.enforceLimit("user-1", 10, now);
+
+    expect(sessionQueries.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        skip: 10,
+        where: { userId: "user-1", revokedAt: null },
+      }),
+    );
+    expect(sessionQueries.updateMany).toHaveBeenCalledWith({
+      where: { id: { in: ["old-1", "old-2"] } },
+      data: { revokedAt: now },
+    });
   });
 });

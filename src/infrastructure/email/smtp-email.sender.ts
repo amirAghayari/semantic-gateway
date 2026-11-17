@@ -7,6 +7,7 @@ import type {
   PasswordResetEmail,
   VerificationEmail,
 } from "../../auth/interfaces/email-sender.interface.js";
+import { escapeHtml } from "../../common/html.js";
 
 @Injectable()
 export class SmtpEmailSender implements EmailSender {
@@ -27,7 +28,7 @@ export class SmtpEmailSender implements EmailSender {
         to: email.to,
         subject: "Verify your Semantic Gateway account",
         text: `Verify your email for ${email.workspaceName}: ${email.verificationUrl}`,
-        html: `<p>Verify your email for ${this.escapeHtml(email.workspaceName)}.</p><p><a href="${this.escapeHtml(email.verificationUrl)}">Verify email</a></p>`,
+        html: `<p>Verify your email for ${escapeHtml(email.workspaceName)}.</p><p><a href="${escapeHtml(email.verificationUrl)}">Verify email</a></p>`,
       });
     } catch (error) {
       this.logger.error(
@@ -48,7 +49,7 @@ export class SmtpEmailSender implements EmailSender {
         to: email.to,
         subject: "Reset your Semantic Gateway password",
         text: `Use this link to reset your password. It expires in 30 minutes: ${email.resetUrl}`,
-        html: `<p>Use the link below to reset your password. It expires in 30 minutes.</p><p><a href="${this.escapeHtml(email.resetUrl)}">Reset password</a></p>`,
+        html: `<p>Use the link below to reset your password. It expires in 30 minutes.</p><p><a href="${escapeHtml(email.resetUrl)}">Reset password</a></p>`,
       });
     } catch (error) {
       this.logger.error({ err: error }, "Failed to send password reset email");
@@ -95,18 +96,5 @@ export class SmtpEmailSender implements EmailSender {
       ...(user && pass ? { auth: { user, pass } } : {}),
     });
     return this.transporter;
-  }
-
-  private escapeHtml(value: string): string {
-    return value.replace(/[&<>"']/g, (character) => {
-      const entities: Record<string, string> = {
-        "&": "&amp;",
-        "<": "&lt;",
-        ">": "&gt;",
-        '"': "&quot;",
-        "'": "&#39;",
-      };
-      return entities[character];
-    });
   }
 }

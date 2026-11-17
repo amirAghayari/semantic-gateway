@@ -37,10 +37,12 @@ import { PasswordRecoveryService } from "./services/password-recovery.service.js
 import { AuthRateLimit } from "./decorators/auth-rate-limit.decorator.js";
 import { AuthRateLimitGuard } from "./guards/auth-rate-limit.guard.js";
 import { AuthAccessGuard } from "./guards/auth-access.guard.js";
+import { OriginGuard } from "./guards/origin.guard.js";
 import {
   CurrentUser,
   type AuthenticatedUser,
 } from "./decorators/current-user.decorator.js";
+import { escapeHtml } from "../common/html.js";
 
 @ApiTags("Authentication")
 @Controller("auth")
@@ -87,6 +89,7 @@ export class AuthController {
 
   @Post("refresh")
   @AuthRateLimit({ limit: 30, windowSeconds: 60 })
+  @UseGuards(OriginGuard)
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: "Rotate the current refresh token" })
   @ApiResponse({
@@ -121,6 +124,7 @@ export class AuthController {
   }
 
   @Post("logout")
+  @UseGuards(OriginGuard)
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: "Revoke the current refresh session" })
   @ApiResponse({ status: 200, description: "Session revoked." })
@@ -386,17 +390,4 @@ function renderHtmlPage(title: string, body: string): string {
   <div>${body}</div>
 </body>
 </html>`;
-}
-
-function escapeHtml(value: string): string {
-  return value.replace(/[&<>"']/g, (character) => {
-    const entities: Record<string, string> = {
-      "&": "&amp;",
-      "<": "&lt;",
-      ">": "&gt;",
-      '"': "&quot;",
-      "'": "&#39;",
-    };
-    return entities[character];
-  });
 }

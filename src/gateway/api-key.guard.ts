@@ -23,9 +23,15 @@ interface AuthenticatedRequest {
 }
 
 const CACHE_SCOPES = new Set<CacheScopeType>(["private", "tenant", "global"]);
+const LAST_USED_TOUCH_INTERVAL_MS = 60_000;
+const LAST_USED_TOUCH_MAX_ENTRIES = 10_000;
 
 @Injectable()
 export class ApiKeyGuard implements CanActivate {
+  // last_used_at is analytics, not authorization. Touch it at most once per
+  // minute per key instead of writing on every request.
+  private readonly lastTouchedAt = new Map<string, number>();
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly apiKeyCache: ApiKeyCacheService,
@@ -42,24 +48,30 @@ export class ApiKeyGuard implements CanActivate {
     const keyHash = createHash("sha256").update(providedKey).digest("hex");
     const cached = await this.apiKeyCache.get(keyHash);
 
-    if (cached) {
-      if (cached.expiresAt) {
-        const expiresAt = Date.parse(cached.expiresAt);
+    if (cached.status === "revoked") {
+      throw new UnauthorizedException("A valid API key is required");
+    }
+
+    if (cached.status === "hit") {
+      const apiKey = cached.apiKey;
+      if (apiKey.expiresAt) {
+        const expiresAt = Date.parse(apiKey.expiresAt);
         if (!Number.isFinite(expiresAt) || expiresAt <= Date.now()) {
           await this.apiKeyCache.invalidate(keyHash);
           throw new UnauthorizedException("A valid API key is required");
         }
       }
-      if (!this.isValidIdentity(cached)) {
+      if (!this.isValidIdentity(apiKey)) {
         await this.apiKeyCache.invalidate(keyHash);
         throw new UnauthorizedException("A valid API key is required");
       }
       request.gatewayIdentity = {
-        apiKeyId: cached.id,
-        userId: cached.userId,
-        tenantId: cached.tenantId,
-        cacheScope: cached.cacheScope,
+        apiKeyId: apiKey.id,
+        userId: apiKey.userId,
+        tenantId: apiKey.tenantId,
+        cacheScope: apiKey.cacheScope,
       };
+      this.touchLastUsed(apiKey.id);
       return true;
     }
 
@@ -76,11 +88,20 @@ export class ApiKeyGuard implements CanActivate {
       },
     });
 
+    if (!apiKey) {
+      // Do not cache misses for unknown hashes: arbitrary keys must not be able
+      // to fill Redis with negative entries.
+      throw new UnauthorizedException("A valid API key is required");
+    }
+
     if (
-      !apiKey?.isActive ||
+      !apiKey.isActive ||
       apiKey.revokedAt !== null ||
       (apiKey.expiresAt !== null && apiKey.expiresAt <= new Date())
     ) {
+      // Existing but unusable keys are marked so the next request fails fast
+      // without another database round-trip.
+      await this.apiKeyCache.invalidate(keyHash);
       throw new UnauthorizedException("A valid API key is required");
     }
 
@@ -102,16 +123,35 @@ export class ApiKeyGuard implements CanActivate {
       expiresAt: apiKey.expiresAt?.toISOString() ?? null,
     });
 
+    this.touchLastUsed(apiKey.id);
+    request.gatewayIdentity = identity;
+    return true;
+  }
+
+  private touchLastUsed(apiKeyId: string): void {
+    const now = Date.now();
+    const previous = this.lastTouchedAt.get(apiKeyId) ?? 0;
+    if (now - previous < LAST_USED_TOUCH_INTERVAL_MS) return;
+
+    this.lastTouchedAt.set(apiKeyId, now);
+    if (this.lastTouchedAt.size > LAST_USED_TOUCH_MAX_ENTRIES) {
+      for (const [id, touchedAt] of this.lastTouchedAt) {
+        if (now - touchedAt >= LAST_USED_TOUCH_INTERVAL_MS) {
+          this.lastTouchedAt.delete(id);
+        }
+      }
+      if (this.lastTouchedAt.size > LAST_USED_TOUCH_MAX_ENTRIES) {
+        this.lastTouchedAt.clear();
+      }
+    }
+
     void this.prisma.apiKey
       .update({
-        where: { id: apiKey.id },
+        where: { id: apiKeyId },
         data: { lastUsedAt: new Date() },
         select: { id: true },
       })
       .catch(() => undefined);
-
-    request.gatewayIdentity = identity;
-    return true;
   }
 
   private isValidIdentity(identity: {

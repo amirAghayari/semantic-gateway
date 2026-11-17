@@ -105,7 +105,7 @@ describe("ApiKeyManagementService", () => {
   it("lists only non-secret key metadata", async () => {
     await service.list("tenant-id", "user-id");
 
-    expect(repository.listByTenant).toHaveBeenCalledWith("tenant-id");
+    expect(repository.listByTenant).toHaveBeenCalledWith("tenant-id", 100);
   });
 
   it("revokes keys scoped to the authorized workspace", async () => {

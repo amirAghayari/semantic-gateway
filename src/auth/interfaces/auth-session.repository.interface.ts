@@ -24,5 +24,10 @@ export interface IAuthSessionRepository {
   }): Promise<void>;
   revokeByHash(hash: string, now: Date): Promise<void>;
   revokeFamily(tokenFamilyId: string, now: Date): Promise<void>;
+  enforceLimit(
+    userId: string,
+    maxActiveSessions: number,
+    now: Date,
+  ): Promise<void>;
 }
 export const AUTH_SESSION_REPOSITORY = Symbol("AUTH_SESSION_REPOSITORY");

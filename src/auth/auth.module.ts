@@ -20,6 +20,7 @@ import { PasswordService } from "./services/password.service.js";
 import { TokenService } from "./services/token.service.js";
 import { AuthRateLimitGuard } from "./guards/auth-rate-limit.guard.js";
 import { AuthAccessGuard } from "./guards/auth-access.guard.js";
+import { OriginGuard } from "./guards/origin.guard.js";
 
 @Module({
   imports: [
@@ -67,6 +68,7 @@ import { AuthAccessGuard } from "./guards/auth-access.guard.js";
     PasswordRecoveryService,
     AuthRateLimitGuard,
     AuthAccessGuard,
+    OriginGuard,
     SmtpEmailSender,
     { provide: EMAIL_SENDER, useExisting: SmtpEmailSender },
   ],

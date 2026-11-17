@@ -226,6 +226,7 @@ describe("AuthService", () => {
             data: { revokedAt: now },
           });
         },
+        enforceLimit: async () => undefined,
       },
       new PasswordService(),
       new TokenService(),

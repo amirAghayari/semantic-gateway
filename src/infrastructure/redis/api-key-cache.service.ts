@@ -10,6 +10,11 @@ export interface CachedApiKey {
   expiresAt: string | null;
 }
 
+export type ApiKeyCacheLookup =
+  | { status: "miss" }
+  | { status: "revoked" }
+  | { status: "hit"; apiKey: CachedApiKey };
+
 /**
  * Short-lived cache for API key metadata. The gateway authenticates every
  * request, so avoiding a database round-trip on the hot path is important.
@@ -31,9 +36,12 @@ export class ApiKeyCacheService {
       Number.isSafeInteger(configured) && configured > 0 ? configured : 30;
   }
 
-  async get(keyHash: string): Promise<CachedApiKey | null> {
+  async get(keyHash: string): Promise<ApiKeyCacheLookup> {
     const raw = await this.redis.get(this.cacheKey(keyHash));
-    if (!raw || raw === this.revokedMarker) return null;
+    if (!raw) return { status: "miss" };
+    // A revocation marker is authoritative: the caller must reject the key
+    // without falling back to the database on every request.
+    if (raw === this.revokedMarker) return { status: "revoked" };
 
     try {
       const parsed = JSON.parse(raw) as Partial<CachedApiKey>;
@@ -44,17 +52,20 @@ export class ApiKeyCacheService {
         typeof parsed.cacheScope !== "string" ||
         (parsed.expiresAt !== null && typeof parsed.expiresAt !== "string")
       ) {
-        return null;
+        return { status: "miss" };
       }
       return {
-        id: parsed.id,
-        userId: parsed.userId ?? null,
-        tenantId: parsed.tenantId ?? null,
-        cacheScope: parsed.cacheScope,
-        expiresAt: parsed.expiresAt ?? null,
+        status: "hit",
+        apiKey: {
+          id: parsed.id,
+          userId: parsed.userId ?? null,
+          tenantId: parsed.tenantId ?? null,
+          cacheScope: parsed.cacheScope,
+          expiresAt: parsed.expiresAt ?? null,
+        },
       };
     } catch {
-      return null;
+      return { status: "miss" };
     }
   }
 

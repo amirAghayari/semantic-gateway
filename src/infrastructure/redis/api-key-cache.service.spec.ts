@@ -41,11 +41,33 @@ describe("ApiKeyCacheService", () => {
     );
   });
 
-  it("returns null for missing or corrupt cache entries", async () => {
-    await expect(createService(null).service.get("hash")).resolves.toBeNull();
+  it("reports missing entries as a miss", async () => {
+    await expect(createService(null).service.get("hash")).resolves.toEqual({
+      status: "miss",
+    });
     await expect(
       createService("not-json").service.get("hash"),
-    ).resolves.toBeNull();
+    ).resolves.toEqual({ status: "miss" });
+  });
+
+  it("reports revocation markers as revoked without a database fallback", async () => {
+    await expect(
+      createService("__revoked__").service.get("hash"),
+    ).resolves.toEqual({ status: "revoked" });
+  });
+
+  it("returns hit metadata for valid entries", async () => {
+    const value = {
+      id: "key-id",
+      userId: null,
+      tenantId: null,
+      cacheScope: "private",
+      expiresAt: null,
+    };
+
+    await expect(
+      createService(JSON.stringify(value)).service.get("hash"),
+    ).resolves.toEqual({ status: "hit", apiKey: value });
   });
 
   it("invalidates entries by key hash", async () => {

@@ -50,6 +50,7 @@ interface AccessTokenPayload {
 export class AuthService {
   private readonly apiPublicUrl: string;
   private readonly frontendUrl: string | null;
+  private readonly maxActiveSessions: number;
 
   constructor(
     @Inject(USER_REPOSITORY) private readonly users: IUserRepository,
@@ -65,6 +66,11 @@ export class AuthService {
   ) {
     this.apiPublicUrl = getApiPublicUrl(config);
     this.frontendUrl = getFrontendUrl(config);
+    const maxSessions = Number(
+      config.get<string | number>("AUTH_MAX_ACTIVE_SESSIONS", 10),
+    );
+    this.maxActiveSessions =
+      Number.isSafeInteger(maxSessions) && maxSessions > 0 ? maxSessions : 10;
   }
 
   async register(input: {
@@ -252,6 +258,7 @@ export class AuthService {
       refreshTokenHash: tokenHash,
       expiresAt: new Date(now.getTime() + REFRESH_TOKEN_TTL_MS),
     });
+    await this.sessions.enforceLimit(userId, this.maxActiveSessions, now);
 
     return {
       ...accessToken,

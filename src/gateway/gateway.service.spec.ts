@@ -17,7 +17,11 @@ import { CacheContextService } from "./cache/cache-context.service.js";
 import { EmbeddingCacheService } from "./cache/embedding-cache.service.js";
 import { RequestLogService } from "./logging/request-log.service.js";
 import { LlmProviderException } from "./errors/llm-provider.exception.js";
-import { ServiceUnavailableException } from "@nestjs/common";
+import {
+  BadRequestException,
+  GatewayTimeoutException,
+  ServiceUnavailableException,
+} from "@nestjs/common";
 import { GatewayRequestControlService } from "./gateway-request-control.service.js";
 import { GatewayMetricsService } from "./metrics/gateway-metrics.service.js";
 import { ModelPricingService } from "./cost/model-pricing.service.js";
@@ -301,5 +305,35 @@ describe("GatewayService", () => {
     expect(mockRequestLogRepository.create).toHaveBeenCalledWith(
       expect.objectContaining({ statusCode: 503 }),
     );
+  });
+
+  it("maps provider timeouts to 504 instead of a generic gateway error", async () => {
+    mockLlmProvider.generateEmbedding.mockRejectedValue(
+      new LlmProviderException("Upstream timed out", "openai", 504, true),
+    );
+
+    await expect(
+      service.processRequest("New prompt", {
+        apiKeyId: "key-1",
+        userId: null,
+        tenantId: null,
+        cacheScope: "private",
+      }),
+    ).rejects.toBeInstanceOf(GatewayTimeoutException);
+  });
+
+  it("maps provider parameter errors to 400", async () => {
+    mockLlmProvider.generateEmbedding.mockRejectedValue(
+      new LlmProviderException("Bad model", "openai", 400, false),
+    );
+
+    await expect(
+      service.processRequest("New prompt", {
+        apiKeyId: "key-1",
+        userId: null,
+        tenantId: null,
+        cacheScope: "private",
+      }),
+    ).rejects.toBeInstanceOf(BadRequestException);
   });
 });

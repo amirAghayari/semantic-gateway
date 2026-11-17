@@ -7,6 +7,10 @@ import {
 } from "../gateway-models.config.js";
 import { LlmProviderException } from "../errors/llm-provider.exception.js";
 import type { ProviderModel } from "../interfaces/llm-provider.interface.js";
+import { tokenLimitOptions } from "./token-limit.js";
+
+const NON_CHAT_MODEL_PATTERN =
+  /(text-embedding|dall-e|whisper|tts-|omni-moderation|sora)/i;
 
 type EmbeddingResponse = { data?: Array<{ embedding?: unknown }> };
 type ChatCompletionResponse = {
@@ -101,7 +105,10 @@ export class OpenAiLlmProvider implements ILLMProvider {
         ],
         temperature: options.temperature ?? this.completionSettings.temperature,
         top_p: options.topP ?? this.completionSettings.topP,
-        max_tokens: options.maxTokens ?? this.completionSettings.maxTokens,
+        ...tokenLimitOptions(
+          options.model ?? this.completionSettings.model,
+          options.maxTokens ?? this.completionSettings.maxTokens,
+        ),
       },
       this.chatTimeoutMs,
       this.requireApiKey(options.apiKey ?? this.apiKey),
@@ -144,7 +151,7 @@ export class OpenAiLlmProvider implements ILLMProvider {
       throw new LlmProviderException(
         `OpenAI network request failed: ${message}`,
         "openai",
-        undefined,
+        this.isTimeout(error) ? 504 : undefined,
         true,
       );
     }
@@ -182,6 +189,13 @@ export class OpenAiLlmProvider implements ILLMProvider {
     return timeout;
   }
 
+  private isTimeout(error: unknown): boolean {
+    return (
+      error instanceof Error &&
+      (error.name === "TimeoutError" || error.name === "AbortError")
+    );
+  }
+
   private async openAiRequest<T>(
     path: string,
     body: Record<string, unknown>,
@@ -205,7 +219,7 @@ export class OpenAiLlmProvider implements ILLMProvider {
       throw new LlmProviderException(
         `OpenAI network request failed: ${message}`,
         "openai",
-        undefined,
+        this.isTimeout(error) ? 504 : undefined,
         true,
       );
     }
@@ -249,6 +263,7 @@ export class OpenAiLlmProvider implements ILLMProvider {
     return data
       .map((item) => item.id)
       .filter((id): id is string => typeof id === "string")
+      .filter((id) => !NON_CHAT_MODEL_PATTERN.test(id))
       .map((id) => ({ id }))
       .sort((left, right) => left.id.localeCompare(right.id));
   }

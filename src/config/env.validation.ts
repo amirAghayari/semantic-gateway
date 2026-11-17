@@ -62,6 +62,16 @@ export function validateEnvironment(config: Environment): Environment {
   validatePositiveInteger(validated, "HOT_CACHE_TTL_SECONDS", 3600);
   validatePositiveInteger(validated, "EMBEDDING_CACHE_TTL_SECONDS", 86_400);
   validatePositiveInteger(validated, "API_KEY_CACHE_TTL_SECONDS", 30);
+  validatePositiveInteger(validated, "API_KEY_MAX_ACTIVE_PER_TENANT", 10);
+  validatePositiveInteger(validated, "API_KEY_CREATE_LIMIT", 5);
+  validatePositiveInteger(validated, "API_KEY_CREATE_WINDOW_SECONDS", 3600);
+  validatePositiveInteger(validated, "AUTH_MAX_ACTIVE_SESSIONS", 10);
+  validatePositiveInteger(validated, "DATABASE_POOL_MAX", 10);
+  validatePositiveInteger(validated, "DATABASE_CONNECTION_TIMEOUT_MS", 5000);
+  validatePositiveInteger(validated, "DATABASE_STATEMENT_TIMEOUT_MS", 15000);
+  validateRatio(validated, "SEMANTIC_THRESHOLD", 0.92, 0, 1, true);
+  validateRatio(validated, "COMPLETION_TEMPERATURE", 0.2, 0, 2, true);
+  validateRatio(validated, "COMPLETION_TOP_P", 1, 0, 1, false);
   validateOptionalNonNegativeNumber(validated, "PROMPT_COST_PER_1M_TOKENS");
   validateOptionalNonNegativeNumber(validated, "COMPLETION_COST_PER_1M_TOKENS");
   validateChoice(validated, "CACHE_SCOPE", "private", SUPPORTED_CACHE_SCOPES);
@@ -220,6 +230,25 @@ function validateChoice(
     .toLowerCase();
   if (!allowed.has(value)) {
     throw new Error(`${key} must be one of: ${[...allowed].join(", ")}`);
+  }
+  config[key] = value;
+}
+
+function validateRatio(
+  config: Environment,
+  key: string,
+  defaultValue: number,
+  min: number,
+  max: number,
+  allowMin: boolean,
+): void {
+  const raw = config[key] ?? defaultValue;
+  const value = Number(raw);
+  const inRange = allowMin ? value >= min : value > min;
+  if (!Number.isFinite(value) || !inRange || value > max) {
+    throw new Error(
+      `${key} must be a number ${allowMin ? "between" : "greater than"} ${min} and at most ${max}`,
+    );
   }
   config[key] = value;
 }

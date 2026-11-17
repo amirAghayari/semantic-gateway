@@ -33,7 +33,10 @@ describe("ProviderCredentialsService", () => {
     };
     const service = new ProviderCredentialsService(
       {
-        providerCredential: { upsert },
+        providerCredential: {
+          findUnique: async () => null,
+          upsert,
+        },
       } as unknown as PrismaService,
       encryption,
       { listModels } as unknown as CompletionProviderRegistry,

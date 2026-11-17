@@ -3,6 +3,7 @@ services:
     build:
       context: .
       target: development
+    restart: unless-stopped
     # The named node_modules volume can outlive the image and miss newly added dependencies.
     command: sh -c "npm ci && npm run db:generate && npm run db:deploy && npx nest start --watch"
     env_file: .env
@@ -34,6 +35,7 @@ services:
 
   postgres:
     image: pgvector/pgvector:pg18-trixie
+    restart: unless-stopped
     environment:
       POSTGRES_USER: app
       POSTGRES_PASSWORD: app_dev_password
@@ -51,7 +53,17 @@ services:
 
   redis:
     image: redis:8.10
-    command: ["redis-server", "--appendonly", "yes"]
+    restart: unless-stopped
+    command:
+      [
+        "redis-server",
+        "--appendonly",
+        "yes",
+        "--maxmemory",
+        "512mb",
+        "--maxmemory-policy",
+        "allkeys-lru",
+      ]
     ports:
       - "6379:6379"
     volumes:

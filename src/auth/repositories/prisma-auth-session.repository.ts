@@ -108,4 +108,22 @@ export class PrismaAuthSessionRepository implements IAuthSessionRepository {
       data: { revokedAt: now },
     });
   }
+
+  async enforceLimit(
+    userId: string,
+    maxActiveSessions: number,
+    now: Date,
+  ): Promise<void> {
+    const stale = await this.prisma.authSession.findMany({
+      where: { userId, revokedAt: null },
+      orderBy: { createdAt: "desc" },
+      skip: maxActiveSessions,
+      select: { id: true },
+    });
+    if (stale.length === 0) return;
+    await this.prisma.authSession.updateMany({
+      where: { id: { in: stale.map((session) => session.id) } },
+      data: { revokedAt: now },
+    });
+  }
 }

@@ -32,11 +32,12 @@ export class PrismaApiKeyManagementRepository implements IApiKeyManagementReposi
     return membership?.role ?? null;
   }
 
-  listByTenant(tenantId: string): Promise<ApiKeyListItem[]> {
+  listByTenant(tenantId: string, limit: number): Promise<ApiKeyListItem[]> {
     return this.prisma.apiKey.findMany({
       where: { tenantId },
       select: API_KEY_FIELDS,
       orderBy: { createdAt: "desc" },
+      take: limit,
     });
   }
 
