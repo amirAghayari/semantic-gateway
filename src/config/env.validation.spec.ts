@@ -5,6 +5,7 @@ describe("validateEnvironment", () => {
     NODE_ENV: "development",
     LLM_PROVIDER: "openrouter",
     OPENROUTER_API_KEY: "test-key",
+    PROVIDER_CREDENTIAL_ENCRYPTION_KEY: "a".repeat(64),
     DATABASE_URL: "postgresql://localhost/app",
   };
 
@@ -36,6 +37,17 @@ describe("validateEnvironment", () => {
     ).toThrow("OPENAI_API_KEY is required for LLM_PROVIDER=openai");
   });
 
+  it("requires a 256-bit hex key for encrypting user provider credentials", () => {
+    expect(() =>
+      validateEnvironment({
+        ...validDevelopmentConfig,
+        PROVIDER_CREDENTIAL_ENCRYPTION_KEY: "short",
+      }),
+    ).toThrow(
+      "PROVIDER_CREDENTIAL_ENCRYPTION_KEY must be 64 hexadecimal characters",
+    );
+  });
+
   it("validates cache scope and cookie policies", () => {
     expect(() =>
       validateEnvironment({
@@ -63,6 +75,26 @@ describe("validateEnvironment", () => {
       COMPLETION_MAX_TOKENS: 1024,
       HOT_CACHE_TTL_SECONDS: 3600,
       EMBEDDING_CACHE_TTL_SECONDS: 86400,
+    });
+  });
+
+  it("requires an explicit opt-in for the cross-workspace global cache scope", () => {
+    expect(() =>
+      validateEnvironment({
+        ...validDevelopmentConfig,
+        CACHE_SCOPE: "global",
+      }),
+    ).toThrow("ALLOW_GLOBAL_CACHE_SCOPE");
+
+    expect(
+      validateEnvironment({
+        ...validDevelopmentConfig,
+        CACHE_SCOPE: "global",
+        ALLOW_GLOBAL_CACHE_SCOPE: "true",
+      }),
+    ).toMatchObject({
+      CACHE_SCOPE: "global",
+      ALLOW_GLOBAL_CACHE_SCOPE: true,
     });
   });
 

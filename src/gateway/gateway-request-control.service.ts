@@ -26,6 +26,8 @@ const SEMAPHORE_LEASE_MS = 180_000;
 const COALESCING_LOCK_MS = 180_000;
 const COALESCING_WAIT_MS = 95_000;
 const COALESCING_POLL_MS = 100;
+const COALESCING_FAILURE_KEY_PREFIX = "gw:fail:";
+const COALESCING_FAILURE_TTL_SECONDS = 5;
 
 @Injectable()
 export class GatewayRequestControlService {
@@ -46,6 +48,9 @@ export class GatewayRequestControlService {
       | "releaseSemaphoreSlot"
       | "acquireLock"
       | "releaseLock"
+      | "get"
+      | "set"
+      | "delete"
     >,
     config: ConfigService,
     private readonly logger: PinoLogger,
@@ -80,6 +85,8 @@ export class GatewayRequestControlService {
     const releaseConcurrency = await this.acquireConcurrency(apiKeyId);
 
     try {
+      // Recheck the hot cache after taking the concurrency slot. Another request
+      // may have populated it while this request was waiting for capacity.
       const cachedResponse = await readCachedResponse();
       if (cachedResponse !== null) {
         return await mapCachedResponse(cachedResponse);
@@ -152,7 +159,8 @@ export class GatewayRequestControlService {
         );
       }
 
-      //
+      // Renew the lease while work is active so a slow provider call does not
+      // let another process incorrectly reuse this concurrency slot.
       const renewal = setInterval(
         () => {
           void this.redis
@@ -196,17 +204,34 @@ export class GatewayRequestControlService {
     }
   }
 
-  // Runs the provided work function while ensuring that duplicate requests with the same coalescing key are coalesced. It first attempts to acquire a lock in Redis for the given coalescing key. If the lock is acquired, it checks for a cached response and either returns it or executes the work function. If the lock is not acquired, it polls for a cached response until a deadline is reached. If no cached response is found within the deadline, it throws a ServiceUnavailableException.
+  // Runs the provided work function while ensuring that duplicate requests with the same coalescing key are coalesced. It first attempts to acquire a lock in Redis for the given coalescing key. If the lock is acquired, it checks for a cached response and either returns it or executes the work function. Waiters poll for the cached response, and fail fast if the lock holder recorded a recent failure, until the deadline is reached. If no cached response is found within the deadline, it throws a ServiceUnavailableException.
   private async runCoalesced<T>(
     key: string,
     readCachedResponse: () => Promise<string | null>,
     mapCachedResponse: (response: string) => Promise<T>,
     work: () => Promise<T>,
   ): Promise<T> {
+    // Only one request for a given cache key does the expensive embedding / LLM
+    // work. Waiters poll the cache and reuse the result when that work completes.
     const token = randomUUID();
     const deadline = Date.now() + COALESCING_WAIT_MS;
+    const failureKey = `${COALESCING_FAILURE_KEY_PREFIX}${key}`;
 
     while (Date.now() < deadline) {
+      // Reuse a result that another request already produced.
+      const cachedResponse = await readCachedResponse();
+      if (cachedResponse !== null) {
+        return await mapCachedResponse(cachedResponse);
+      }
+
+      // If the request that held the lock just failed, fail fast instead of
+      // letting every waiter retry the same provider call.
+      if (await this.hasRecentFailure(failureKey)) {
+        throw new ServiceUnavailableException(
+          "A matching Gateway request failed recently; please retry",
+        );
+      }
+
       let acquired: boolean;
       try {
         acquired = await this.redis.acquireLock(key, token, COALESCING_LOCK_MS);
@@ -226,11 +251,20 @@ export class GatewayRequestControlService {
 
       if (acquired) {
         try {
+          // The cache may have been filled between the caller's first lookup
+          // and lock acquisition, so check again before doing duplicate work.
           const cachedResponse = await readCachedResponse();
           if (cachedResponse !== null) {
             return await mapCachedResponse(cachedResponse);
           }
-          return await work();
+          try {
+            const result = await work();
+            await this.clearRecentFailure(failureKey);
+            return result;
+          } catch (error) {
+            await this.recordRecentFailure(failureKey);
+            throw error;
+          }
         } finally {
           try {
             await this.redis.releaseLock(key, token);
@@ -243,10 +277,6 @@ export class GatewayRequestControlService {
         }
       }
 
-      const cachedResponse = await readCachedResponse();
-      if (cachedResponse !== null) {
-        return mapCachedResponse(cachedResponse);
-      }
       await new Promise<void>((resolve) =>
         setTimeout(resolve, COALESCING_POLL_MS),
       );
@@ -257,7 +287,43 @@ export class GatewayRequestControlService {
     );
   }
 
+  private async hasRecentFailure(key: string): Promise<boolean> {
+    try {
+      return (await this.redis.get(key)) !== null;
+    } catch (error) {
+      this.logger.warn(
+        { err: error, failureKey: key },
+        "Could not read Gateway coalescing failure marker",
+      );
+      return false;
+    }
+  }
+
+  private async recordRecentFailure(key: string): Promise<void> {
+    try {
+      await this.redis.set(key, "1", COALESCING_FAILURE_TTL_SECONDS);
+    } catch (error) {
+      this.logger.warn(
+        { err: error, failureKey: key },
+        "Could not write Gateway coalescing failure marker",
+      );
+    }
+  }
+
+  private async clearRecentFailure(key: string): Promise<void> {
+    try {
+      await this.redis.delete(key);
+    } catch (error) {
+      this.logger.warn(
+        { err: error, failureKey: key },
+        "Could not clear Gateway coalescing failure marker",
+      );
+    }
+  }
+
   private consumeLocalQuota(key: string): void {
+    // Development fallback is process-local; Redis is required for limits shared
+    // across multiple production instances.
     const now = Date.now();
     let quota = this.localRateLimits.get(key);
     if (!quota || quota.expiresAt <= now) {

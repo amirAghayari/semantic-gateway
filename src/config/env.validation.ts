@@ -42,6 +42,15 @@ export function validateEnvironment(config: Environment): Environment {
     NODE_ENV: nodeEnv,
     LLM_PROVIDER: llmProvider,
   };
+  const providerCredentialKey = String(
+    config.PROVIDER_CREDENTIAL_ENCRYPTION_KEY ?? "",
+  ).trim();
+  if (!/^[\da-fA-F]{64}$/.test(providerCredentialKey)) {
+    throw new Error(
+      "PROVIDER_CREDENTIAL_ENCRYPTION_KEY must be 64 hexadecimal characters",
+    );
+  }
+  validated.PROVIDER_CREDENTIAL_ENCRYPTION_KEY = providerCredentialKey;
   if (!String(config.DATABASE_URL ?? "").trim()) {
     throw new Error("DATABASE_URL is required");
   }
@@ -56,6 +65,19 @@ export function validateEnvironment(config: Environment): Environment {
   validateOptionalNonNegativeNumber(validated, "PROMPT_COST_PER_1M_TOKENS");
   validateOptionalNonNegativeNumber(validated, "COMPLETION_COST_PER_1M_TOKENS");
   validateChoice(validated, "CACHE_SCOPE", "private", SUPPORTED_CACHE_SCOPES);
+  validated.ALLOW_GLOBAL_CACHE_SCOPE = validateBoolean(
+    config.ALLOW_GLOBAL_CACHE_SCOPE,
+    false,
+    "ALLOW_GLOBAL_CACHE_SCOPE",
+  );
+  if (
+    validated.CACHE_SCOPE === "global" &&
+    validated.ALLOW_GLOBAL_CACHE_SCOPE !== true
+  ) {
+    throw new Error(
+      "CACHE_SCOPE=global requires ALLOW_GLOBAL_CACHE_SCOPE=true because global cache entries are shared across workspaces",
+    );
+  }
   validateChoice(
     validated,
     "COOKIE_SAME_SITE",

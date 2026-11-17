@@ -4,6 +4,8 @@ import type { CacheScope } from "../interfaces/gateway.repository.interface.js";
 export interface CacheContext {
   scope: CacheScope;
   embeddingModel: string;
+  completionProvider: string;
+  completionCredential: string;
   completionModel: string;
   systemPromptVersion: string;
   generationParameters: Record<string, number | string | boolean | null>;
@@ -26,6 +28,8 @@ export function fingerprintCacheContext(context: CacheContext): string {
   const cacheContext = {
     scope: context.scope,
     embeddingModel: context.embeddingModel,
+    completionProvider: context.completionProvider,
+    completionCredential: context.completionCredential,
     completionModel: context.completionModel,
     systemPromptVersion: context.systemPromptVersion,
     generationParameters: context.generationParameters,

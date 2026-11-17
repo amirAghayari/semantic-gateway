@@ -29,6 +29,7 @@ export class ApiKeyManagementService {
   private readonly creationLimit: number;
   private readonly creationWindowSeconds: number;
   private readonly defaultCacheScope: "private" | "tenant" | "global";
+  private readonly allowGlobalCacheScope: boolean;
 
   constructor(
     @Inject(API_KEY_MANAGEMENT_REPOSITORY)
@@ -42,6 +43,16 @@ export class ApiKeyManagementService {
       cacheScope === "tenant" || cacheScope === "global"
         ? cacheScope
         : "private";
+    const allowGlobal = config.get<string | boolean>(
+      "ALLOW_GLOBAL_CACHE_SCOPE",
+      false,
+    );
+    this.allowGlobalCacheScope = allowGlobal === true || allowGlobal === "true";
+    if (this.defaultCacheScope === "global" && !this.allowGlobalCacheScope) {
+      throw new Error(
+        "CACHE_SCOPE=global requires ALLOW_GLOBAL_CACHE_SCOPE=true",
+      );
+    }
     this.maxActiveKeys = this.getPositiveInteger(
       config,
       "API_KEY_MAX_ACTIVE_PER_TENANT",
@@ -75,6 +86,13 @@ export class ApiKeyManagementService {
   ): Promise<{ key: string; apiKey: ApiKeyListItem }> {
     await this.assertCanManageKeys(tenantId, userId);
 
+    const cacheScope = input.cacheScope ?? this.defaultCacheScope;
+    if (cacheScope === "global" && !this.allowGlobalCacheScope) {
+      throw new BadRequestException(
+        "Global cache scope is disabled on this deployment",
+      );
+    }
+
     const expiresAt = input.expiresAt ? new Date(input.expiresAt) : null;
     if (expiresAt && Number.isNaN(expiresAt.getTime())) {
       throw new BadRequestException("Invalid expiration date");
@@ -103,7 +121,7 @@ export class ApiKeyManagementService {
         keyHash: this.hashKey(key),
         keyPrefix: key.slice(0, 15),
         name: input.name.trim(),
-        cacheScope: input.cacheScope ?? this.defaultCacheScope,
+        cacheScope,
         tenantId,
         createdByUserId: userId,
         expiresAt,

@@ -23,9 +23,9 @@ describe("ModelPricingService", () => {
     expect(service.estimate("unknown-model", 500_000, 500_000)).toBe(3);
   });
 
-  it("returns zero for unknown models without configured rates", () => {
+  it("returns null for unknown models without configured rates", () => {
     const service = createService();
 
-    expect(service.estimate("unknown-model", 100, 100)).toBe(0);
+    expect(service.estimate("unknown-model", 100, 100)).toBeNull();
   });
 });

@@ -6,6 +6,7 @@ import {
   getEmbeddingModel,
 } from "../gateway-models.config.js";
 import { LlmProviderException } from "../errors/llm-provider.exception.js";
+import type { ProviderModel } from "../interfaces/llm-provider.interface.js";
 
 type EmbeddingResponse = {
   data?: Array<{ embedding?: unknown }>;
@@ -32,12 +33,8 @@ export class OpenRouterLlmProvider implements ILLMProvider {
   private readonly chatTimeoutMs: number;
 
   constructor(private readonly configService: ConfigService) {
-    const apiKey = this.configService.get<string>("OPENROUTER_API_KEY");
-    if (!apiKey) {
-      throw new Error("OPENROUTER_API_KEY is not set");
-    }
-
-    this.apiKey = apiKey;
+    this.apiKey =
+      this.configService.get<string>("OPENROUTER_API_KEY")?.trim() ?? "";
     this.baseUrl = this.configService
       .get<string>("OPENROUTER_BASE_URL", "https://openrouter.ai/api/v1")
       .replace(/\/+$/, "");
@@ -65,6 +62,7 @@ export class OpenRouterLlmProvider implements ILLMProvider {
         input: text.trim().replace(/\n/g, " "),
       },
       this.embeddingTimeoutMs,
+      this.requireApiKey(this.apiKey),
     );
 
     const embedding = response.data?.[0]?.embedding;
@@ -91,6 +89,8 @@ export class OpenRouterLlmProvider implements ILLMProvider {
       temperature?: number;
       topP?: number;
       maxTokens?: number;
+      model?: string;
+      apiKey?: string;
     } = {},
   ): Promise<{
     content: string;
@@ -101,7 +101,7 @@ export class OpenRouterLlmProvider implements ILLMProvider {
     const completion = await this.openRouterRequest<ChatCompletionResponse>(
       "/chat/completions",
       {
-        model: this.completionSettings.model,
+        model: options.model ?? this.completionSettings.model,
         messages: [
           ...((options.systemPrompt ?? this.completionSettings.systemPrompt)
             ? [
@@ -120,6 +120,7 @@ export class OpenRouterLlmProvider implements ILLMProvider {
         max_tokens: options.maxTokens ?? this.completionSettings.maxTokens,
       },
       this.chatTimeoutMs,
+      this.requireApiKey(options.apiKey ?? this.apiKey),
     );
 
     const choice = completion.choices?.[0];
@@ -145,6 +146,92 @@ export class OpenRouterLlmProvider implements ILLMProvider {
     };
   }
 
+  async listModels(apiKey: string): Promise<ProviderModel[]> {
+    let validationResponse: Response;
+    try {
+      validationResponse = await fetch(`${this.baseUrl}/auth/key`, {
+        method: "GET",
+        headers: {
+          Authorization: `Bearer ${this.requireApiKey(apiKey)}`,
+          "X-OpenRouter-Title": this.siteName,
+          ...(this.siteUrl ? { "HTTP-Referer": this.siteUrl } : {}),
+        },
+        signal: AbortSignal.timeout(this.chatTimeoutMs),
+      });
+    } catch (error) {
+      const message =
+        error instanceof Error ? error.message : "Network request failed";
+      throw new LlmProviderException(
+        `OpenRouter network request failed: ${message}`,
+        "openrouter",
+        undefined,
+        true,
+      );
+    }
+    if (!validationResponse.ok) {
+      throw new LlmProviderException(
+        `OpenRouter rejected the API key with status ${validationResponse.status}`,
+        "openrouter",
+        validationResponse.status,
+        validationResponse.status === 429 || validationResponse.status >= 500,
+      );
+    }
+
+    let response: Response;
+    try {
+      response = await fetch(`${this.baseUrl}/models`, {
+        method: "GET",
+        headers: {
+          Authorization: `Bearer ${this.requireApiKey(apiKey)}`,
+          "X-OpenRouter-Title": this.siteName,
+          ...(this.siteUrl ? { "HTTP-Referer": this.siteUrl } : {}),
+        },
+        signal: AbortSignal.timeout(this.chatTimeoutMs),
+      });
+    } catch (error) {
+      const message =
+        error instanceof Error ? error.message : "Network request failed";
+      throw new LlmProviderException(
+        `OpenRouter network request failed: ${message}`,
+        "openrouter",
+        undefined,
+        true,
+      );
+    }
+
+    if (!response.ok) {
+      throw new LlmProviderException(
+        `OpenRouter model listing failed with status ${response.status}`,
+        "openrouter",
+        response.status,
+        response.status === 429 || response.status >= 500,
+      );
+    }
+    try {
+      const result = (await response.json()) as {
+        data?: Array<{ id?: unknown }>;
+      };
+      if (!Array.isArray(result.data)) {
+        throw new LlmProviderException(
+          "OpenRouter returned an invalid model list",
+          "openrouter",
+        );
+      }
+      return result.data
+        .map((item) => item.id)
+        .filter((id): id is string => typeof id === "string")
+        .map((id) => ({ id }))
+        .sort((left, right) => left.id.localeCompare(right.id));
+    } catch (error) {
+      if (error instanceof LlmProviderException) throw error;
+      throw new LlmProviderException(
+        "OpenRouter returned an invalid model list",
+        "openrouter",
+        response.status,
+      );
+    }
+  }
+
   private getTimeout(key: string, defaultValue: number): number {
     const timeout = Number(
       this.configService.get<string | number>(key, defaultValue),
@@ -159,10 +246,11 @@ export class OpenRouterLlmProvider implements ILLMProvider {
     endpoint: string,
     body: Record<string, unknown>,
     timeoutMs: number,
+    apiKey: string,
   ): Promise<T> {
     const headers: Record<string, string> = {
       "Content-Type": "application/json",
-      Authorization: `Bearer ${this.apiKey}`,
+      Authorization: `Bearer ${apiKey}`,
       "X-OpenRouter-Title": this.siteName,
     };
     if (this.siteUrl) headers["HTTP-Referer"] = this.siteUrl;
@@ -187,15 +275,9 @@ export class OpenRouterLlmProvider implements ILLMProvider {
     }
 
     if (!response.ok) {
-      let errorText: string;
-      try {
-        errorText = await response.text();
-      } catch {
-        errorText = response.statusText;
-      }
       const retryable = response.status === 429 || response.status >= 500;
       throw new LlmProviderException(
-        `OpenRouter API request failed with status ${response.status}: ${errorText}`,
+        `OpenRouter API request failed with status ${response.status}`,
         "openrouter",
         response.status,
         retryable,
@@ -211,5 +293,12 @@ export class OpenRouterLlmProvider implements ILLMProvider {
         response.status,
       );
     }
+  }
+
+  private requireApiKey(apiKey: string | undefined): string {
+    if (!apiKey) {
+      throw new Error("OPENROUTER_API_KEY is not configured");
+    }
+    return apiKey;
   }
 }

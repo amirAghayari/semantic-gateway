@@ -19,6 +19,7 @@ import {
   ApiSecurity,
   ApiTags,
 } from "@nestjs/swagger";
+import { BadRequestException } from "@nestjs/common";
 
 interface GatewayRequest {
   gatewayIdentity: GatewayIdentity;
@@ -41,18 +42,24 @@ export class GatewayController {
     type: GatewayQueryDto,
     required: true,
     description:
-      "Send a JSON object containing only `prompt`. Unknown fields are rejected.",
+      "Send a JSON object with `prompt` and optionally a connected `provider` and `model`. Unknown fields are rejected.",
   })
   @ApiResponse({ status: 200, description: "Query processed successfully." })
   @ApiBadRequestResponse({
     description:
-      "Invalid request body: prompt must be a non-empty string up to 4000 characters; unknown fields are rejected.",
+      "Invalid prompt, unsupported provider/model selection, or unknown request fields.",
   })
   @ApiResponse({ status: 401, description: "Missing or invalid API key." })
   processQuery(@Body() body: GatewayQueryDto, @Req() request: GatewayRequest) {
+    if (body.model && !body.provider) {
+      throw new BadRequestException(
+        "Provider must be specified when selecting a model",
+      );
+    }
     return this.gatewayService.processRequest(
       body.prompt,
       request.gatewayIdentity,
+      { provider: body.provider, model: body.model },
     );
   }
 }

@@ -2,6 +2,14 @@ import { Injectable } from "@nestjs/common";
 import { PrismaService } from "../../infrastructure/prisma/prisma.service.js";
 import type { IAuthSessionRepository } from "../interfaces/auth-session.repository.interface.js";
 
+/**
+ * Concurrent refreshes from the same client (two tabs, a mobile retry) race on
+ * the same token. The loser must not log the whole family out, so a token that
+ * was rotated moments ago can still mint one replacement inside this window.
+ * Reuse outside the window is treated as token theft.
+ */
+const ROTATION_GRACE_MS = 15_000;
+
 @Injectable()
 export class PrismaAuthSessionRepository implements IAuthSessionRepository {
   constructor(private readonly prisma: PrismaService) {}
@@ -37,7 +45,38 @@ export class PrismaAuthSessionRepository implements IAuthSessionRepository {
         },
         data: { revokedAt: input.now, lastUsedAt: input.now },
       });
-      if (consumed.count !== 1) return false;
+      if (consumed.count === 1) {
+        await tx.authSession.create({
+          data: {
+            userId: input.userId,
+            tokenFamilyId: input.tokenFamilyId,
+            refreshTokenHash: input.nextHash,
+            expiresAt: input.expiresAt,
+          },
+        });
+        return true;
+      }
+
+      // The token was not usable. A token revoked by a concurrent rotation sets
+      // lastUsedAt; logout and password reset only set revokedAt. Inside the
+      // grace window we mint another successor instead of revoking the family.
+      const current = await tx.authSession.findUnique({
+        where: { id: input.id },
+        select: {
+          refreshTokenHash: true,
+          revokedAt: true,
+          lastUsedAt: true,
+          expiresAt: true,
+        },
+      });
+      const rotatedByPeer =
+        current?.refreshTokenHash === input.currentHash &&
+        current.revokedAt !== null &&
+        current.lastUsedAt !== null &&
+        current.expiresAt > input.now &&
+        input.now.getTime() - current.revokedAt.getTime() <= ROTATION_GRACE_MS;
+      if (!rotatedByPeer) return false;
+
       await tx.authSession.create({
         data: {
           userId: input.userId,

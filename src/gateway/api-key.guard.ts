@@ -12,6 +12,7 @@ export type CacheScopeType = "private" | "tenant" | "global";
 
 export interface GatewayIdentity {
   apiKeyId: string;
+  userId: string | null;
   tenantId: string | null;
   cacheScope: CacheScopeType;
 }
@@ -55,6 +56,7 @@ export class ApiKeyGuard implements CanActivate {
       }
       request.gatewayIdentity = {
         apiKeyId: cached.id,
+        userId: cached.userId,
         tenantId: cached.tenantId,
         cacheScope: cached.cacheScope,
       };
@@ -65,6 +67,7 @@ export class ApiKeyGuard implements CanActivate {
       where: { keyHash },
       select: {
         id: true,
+        createdByUserId: true,
         isActive: true,
         tenantId: true,
         cacheScope: true,
@@ -83,6 +86,7 @@ export class ApiKeyGuard implements CanActivate {
 
     const identity: GatewayIdentity = {
       apiKeyId: apiKey.id,
+      userId: apiKey.createdByUserId,
       tenantId: apiKey.tenantId,
       cacheScope: apiKey.cacheScope as CacheScopeType,
     };
@@ -92,6 +96,7 @@ export class ApiKeyGuard implements CanActivate {
 
     await this.apiKeyCache.set(keyHash, {
       id: apiKey.id,
+      userId: identity.userId,
       tenantId: apiKey.tenantId,
       cacheScope: identity.cacheScope,
       expiresAt: apiKey.expiresAt?.toISOString() ?? null,

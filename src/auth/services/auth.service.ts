@@ -1,6 +1,5 @@
 import {
   BadRequestException,
-  ForbiddenException,
   Inject,
   Injectable,
   UnauthorizedException,
@@ -162,11 +161,10 @@ export class AuthService {
       user?.passwordHash ?? DUMMY_PASSWORD_HASH,
       password,
     );
-    if (!user || !passwordMatches) {
+    if (!user || !passwordMatches || !user.emailVerifiedAt) {
+      // Same status and message for unknown accounts, wrong passwords and
+      // unverified addresses so login cannot be used to enumerate accounts.
       throw new UnauthorizedException(INVALID_CREDENTIALS_MESSAGE);
-    }
-    if (!user.emailVerifiedAt) {
-      throw new ForbiddenException("Email verification is required");
     }
 
     return this.createSession(user.id);

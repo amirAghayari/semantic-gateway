@@ -11,6 +11,7 @@ describe("AppModule", () => {
       LLM_PROVIDER: "openai",
       OPENAI_API_KEY: "test-key",
       AUTH_ACCESS_TOKEN_SECRET: "a".repeat(32),
+      PROVIDER_CREDENTIAL_ENCRYPTION_KEY: "b".repeat(64),
       LOG_PRETTY: "false",
       STORE_PROMPTS: "false",
       CACHE_SCOPE: "private",

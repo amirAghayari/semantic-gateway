@@ -4,6 +4,7 @@ import { RedisService } from "./redis.service.js";
 
 export interface CachedApiKey {
   id: string;
+  userId: string | null;
   tenantId: string | null;
   cacheScope: string;
   expiresAt: string | null;
@@ -38,6 +39,7 @@ export class ApiKeyCacheService {
       const parsed = JSON.parse(raw) as Partial<CachedApiKey>;
       if (
         typeof parsed.id !== "string" ||
+        (parsed.userId !== null && typeof parsed.userId !== "string") ||
         (parsed.tenantId !== null && typeof parsed.tenantId !== "string") ||
         typeof parsed.cacheScope !== "string" ||
         (parsed.expiresAt !== null && typeof parsed.expiresAt !== "string")
@@ -46,6 +48,7 @@ export class ApiKeyCacheService {
       }
       return {
         id: parsed.id,
+        userId: parsed.userId ?? null,
         tenantId: parsed.tenantId ?? null,
         cacheScope: parsed.cacheScope,
         expiresAt: parsed.expiresAt ?? null,
@@ -72,6 +75,6 @@ export class ApiKeyCacheService {
   }
 
   private cacheKey(keyHash: string): string {
-    return `apikey:${keyHash}`;
+    return `apikey:v2:${keyHash}`;
   }
 }

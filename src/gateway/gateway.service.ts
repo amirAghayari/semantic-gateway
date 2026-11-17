@@ -15,8 +15,14 @@ import {
 } from "./interfaces/gateway.repository.interface.js";
 import {
   LLM_PROVIDER,
+  type ICompletionProvider,
   type ILLMProvider,
 } from "./interfaces/llm-provider.interface.js";
+import {
+  CompletionProviderRegistry,
+  type CompletionProviderName,
+  parseCompletionProvider,
+} from "./completion-provider.registry.js";
 import {
   EMBEDDING_DIMENSIONS,
   getCompletionSettings,
@@ -32,6 +38,7 @@ import { RequestLogService } from "./logging/request-log.service.js";
 import { GatewayRequestControlService } from "./gateway-request-control.service.js";
 import { GatewayMetricsService } from "./metrics/gateway-metrics.service.js";
 import { ModelPricingService } from "./cost/model-pricing.service.js";
+import { ProviderCredentialsService } from "../provider-credentials/provider-credentials.service.js";
 
 export interface GatewayResult {
   source: "cache" | "llm";
@@ -63,6 +70,8 @@ export class GatewayService {
     private readonly requestControl: GatewayRequestControlService,
     private readonly metrics: GatewayMetricsService,
     private readonly pricing: ModelPricingService,
+    private readonly providers: CompletionProviderRegistry,
+    private readonly providerCredentials: ProviderCredentialsService,
   ) {
     this.logger.setContext(GatewayService.name);
 
@@ -106,6 +115,10 @@ export class GatewayService {
   async processRequest(
     prompt: string,
     identity: GatewayIdentity,
+    selection: {
+      provider?: CompletionProviderName;
+      model?: string;
+    } = {},
   ): Promise<GatewayResult> {
     const normalizedPrompt = prompt.trim();
     if (!normalizedPrompt) {
@@ -114,10 +127,37 @@ export class GatewayService {
 
     const startedAt = performance.now();
     const promptHash = this.hashPrompt(normalizedPrompt);
+    if (selection.model && !selection.provider) {
+      throw new BadRequestException(
+        "Provider must be specified when selecting a model",
+      );
+    }
+
+    const completionProviderName =
+      selection.provider ??
+      parseCompletionProvider(this.llmProvider.providerName);
+    const completionProvider = this.providers.get(completionProviderName);
+    const userCredential = selection.provider
+      ? await this.providerCredentials.resolveForGateway(
+          identity.tenantId,
+          identity.userId,
+          selection.provider,
+        )
+      : null;
+    const selectedModel = selection.model ?? userCredential?.model;
+    if (selection.provider && !selectedModel) {
+      throw new BadRequestException(
+        "Select a model or configure a default model for this provider",
+      );
+    }
+    const completionModel = selectedModel ?? this.completionSettings.model;
     const cacheContext: CacheContext = this.cacheContextService.create({
       identity,
       embeddingModel: this.embeddingModel,
-      completionModel: this.completionSettings.model,
+      completionProvider: completionProviderName,
+      completionCredential:
+        userCredential?.cacheIdentity ?? `system:${completionProviderName}`,
+      completionModel,
       systemPrompt: this.completionSettings.systemPrompt,
       generationParameters: {
         temperature: this.completionSettings.temperature,
@@ -127,7 +167,8 @@ export class GatewayService {
     });
     const persistedPrompt = this.storePrompts ? normalizedPrompt : null;
 
-    // Generate a hot cache key based on the cache context and prompt hash. This key is used to check for a cached response in Redis before proceeding with embedding generation and semantic cache lookup.
+    // Include both prompt and generation context so responses from different models,
+    // scopes, or settings can never collide in Redis.
     const hotCacheKey = this.cacheContextService.hotKey(
       cacheContext,
       normalizedPrompt,
@@ -139,6 +180,8 @@ export class GatewayService {
         `gw:singleflight:${hotCacheKey}`,
         () => this.readHotCache(hotCacheKey),
         async (response) => {
+          // The request-control layer supplies the cached text; this callback
+          // adds Gateway metadata and records the hit without blocking the response.
           const latencyMs = this.elapsedMs(startedAt);
           this.logger.info({ latencyMs }, "Redis hot cache hit");
           void this.persistBestEffort("hot cache hit log", [
@@ -166,9 +209,30 @@ export class GatewayService {
           };
         },
         async () => {
-          let stage = "embedding_provider";
+          // Keep the current stage for accurate error classification and logging
+          // if any provider or persistence operation fails.
+          let stage = "cache_lookup";
 
           try {
+            // Exact repeats are resolved from the prompt-hash index before any
+            // embedding is generated, so the common retry path costs one indexed
+            // lookup instead of an embedding call plus a vector scan.
+            const exact = await this.gatewayRepository.findExactCache(
+              promptHash,
+              cacheContext,
+            );
+            if (exact) {
+              return await this.handleCacheHit({
+                cached: exact,
+                promptHash,
+                persistedPrompt,
+                identity,
+                hotCacheKey,
+                startedAt,
+              });
+            }
+
+            stage = "embedding_provider";
             const embedding = await this.embeddingCache.getOrGenerate(
               this.embeddingModel,
               promptHash,
@@ -181,61 +245,22 @@ export class GatewayService {
                 this.llmProvider.providerName,
               );
             }
+
             stage = "cache_lookup";
             const cached = await this.gatewayRepository.findSimilarCache(
               embedding,
               this.similarityThreshold,
               cacheContext,
             );
-
             if (cached) {
-              const latencyMs = this.elapsedMs(startedAt);
-              this.logger.info(
-                {
-                  cacheId: cached.id,
-                  similarity: cached.similarity,
-                  latencyMs,
-                },
-                "Semantic cache hit",
-              );
-
-              await this.hotCache
-                .set(hotCacheKey, cached.response, this.hotCacheTtlSeconds)
-                .catch((error) => {
-                  this.logger.warn(
-                    { err: error, cacheId: cached.id, hotCacheKey },
-                    "Failed to write to Redis hot cache",
-                  );
-                });
-
-              void this.persistBestEffort("cache hit", [
-                [
-                  "increment cache hit",
-                  () => this.gatewayRepository.incrementHitCount(cached.id),
-                ],
-                [
-                  "write request log",
-                  () =>
-                    this.requestLogService.write({
-                      apiKeyId: identity.apiKeyId,
-                      tenantId: identity.tenantId,
-                      prompt: persistedPrompt,
-                      promptHash,
-                      isCacheHit: true,
-                      similarity: cached.similarity,
-                      cacheId: cached.id,
-                      latencyMs,
-                    }),
-                ],
-              ]);
-
-              return {
-                source: "cache",
-                cacheType: "semantic",
-                similarity: cached.similarity,
-                response: cached.response,
-                latencyMs,
-              };
+              return await this.handleCacheHit({
+                cached,
+                promptHash,
+                persistedPrompt,
+                identity,
+                hotCacheKey,
+                startedAt,
+              });
             }
 
             stage = "completion_provider";
@@ -245,6 +270,10 @@ export class GatewayService {
               promptHash,
               identity,
               embedding,
+              completionProvider,
+              completionProviderName,
+              completionApiKey: userCredential?.apiKey,
+              completionModel,
               cacheContext,
               startedAt,
               hotCacheKey,
@@ -276,10 +305,13 @@ export class GatewayService {
                     similarity: null,
                     cacheId: null,
                     latencyMs: this.elapsedMs(startedAt),
-                    provider: this.llmProvider.providerName,
+                    provider:
+                      stage === "completion_provider"
+                        ? completionProviderName
+                        : this.llmProvider.providerName,
                     completionModel:
                       stage === "completion_provider"
-                        ? this.completionSettings.model
+                        ? completionModel
                         : undefined,
                     errorStage: stage,
                     errorCode: failure.errorCode,
@@ -320,30 +352,103 @@ export class GatewayService {
     return createHash("sha256").update(prompt).digest("hex");
   }
 
+  private async handleCacheHit(input: {
+    cached: { id: string; response: string; similarity: number };
+    promptHash: string;
+    persistedPrompt: string | null;
+    identity: GatewayIdentity;
+    hotCacheKey: string;
+    startedAt: number;
+  }): Promise<GatewayResult> {
+    const latencyMs = this.elapsedMs(input.startedAt);
+    this.logger.info(
+      {
+        cacheId: input.cached.id,
+        similarity: input.cached.similarity,
+        latencyMs,
+      },
+      "Semantic cache hit",
+    );
+
+    await this.hotCache
+      .set(input.hotCacheKey, input.cached.response, this.hotCacheTtlSeconds)
+      .catch((error) => {
+        this.logger.warn(
+          {
+            err: error,
+            cacheId: input.cached.id,
+            hotCacheKey: input.hotCacheKey,
+          },
+          "Failed to write to Redis hot cache",
+        );
+      });
+
+    // Cache bookkeeping must not turn a successful cache hit into a failed request.
+    void this.persistBestEffort("cache hit", [
+      [
+        "increment cache hit",
+        () => this.gatewayRepository.incrementHitCount(input.cached.id),
+      ],
+      [
+        "write request log",
+        () =>
+          this.requestLogService.write({
+            apiKeyId: input.identity.apiKeyId,
+            tenantId: input.identity.tenantId,
+            prompt: input.persistedPrompt,
+            promptHash: input.promptHash,
+            isCacheHit: true,
+            similarity: input.cached.similarity,
+            cacheId: input.cached.id,
+            latencyMs,
+          }),
+      ],
+    ]);
+
+    return {
+      source: "cache",
+      cacheType: "semantic",
+      similarity: input.cached.similarity,
+      response: input.cached.response,
+      latencyMs,
+    };
+  }
+
   private async handleCacheMiss(input: {
     prompt: string;
     persistedPrompt: string | null;
     promptHash: string;
     identity: GatewayIdentity;
     embedding: number[];
+    completionProvider: ICompletionProvider;
+    completionProviderName: string;
+    completionApiKey?: string;
+    completionModel: string;
     cacheContext: CacheContext;
     startedAt: number;
     hotCacheKey: string;
   }): Promise<GatewayResult> {
-    const completion = await this.llmProvider.chatCompletion(input.prompt, {
-      systemPrompt: this.completionSettings.systemPrompt,
-      temperature: input.cacheContext.generationParameters
-        .temperature as number,
-      topP: input.cacheContext.generationParameters.topP as number,
-      maxTokens: input.cacheContext.generationParameters.maxTokens as number,
-    });
+    // This is the only path that calls the completion model; token usage and
+    // estimated cost are therefore recorded only for actual provider calls.
+    const completion = await input.completionProvider.chatCompletion(
+      input.prompt,
+      {
+        systemPrompt: this.completionSettings.systemPrompt,
+        temperature: input.cacheContext.generationParameters
+          .temperature as number,
+        topP: input.cacheContext.generationParameters.topP as number,
+        maxTokens: input.cacheContext.generationParameters.maxTokens as number,
+        model: input.completionModel,
+        apiKey: input.completionApiKey,
+      },
+    );
     this.metrics.recordProviderUsage(
       completion.promptTokens,
       completion.completionTokens,
     );
     const latencyMs = this.elapsedMs(input.startedAt);
     const costUsd = this.pricing.estimate(
-      this.completionSettings.model,
+      input.completionModel,
       completion.promptTokens,
       completion.completionTokens,
     );
@@ -358,19 +463,25 @@ export class GatewayService {
       "LLM response generated",
     );
 
-    await this.hotCache
-      .set(input.hotCacheKey, completion.content, this.hotCacheTtlSeconds)
-      .catch((error) =>
-        this.logger.warn(
-          { err: error, hotCacheKey: input.hotCacheKey },
-          "Hot cache write failed",
-        ),
-      );
-
+    // Truncated, filtered or empty completions must never be replayed to other
+    // requests, not even through the short-lived Redis hot cache.
+    const contentIsUsable = completion.content.trim().length > 0;
     const shouldCache =
-      completion.finishReason === null ||
-      completion.finishReason === "stop" ||
-      completion.finishReason === "end_turn";
+      contentIsUsable &&
+      (completion.finishReason === null ||
+        completion.finishReason === "stop" ||
+        completion.finishReason === "end_turn");
+
+    if (shouldCache) {
+      await this.hotCache
+        .set(input.hotCacheKey, completion.content, this.hotCacheTtlSeconds)
+        .catch((error) =>
+          this.logger.warn(
+            { err: error, hotCacheKey: input.hotCacheKey },
+            "Hot cache write failed",
+          ),
+        );
+    }
 
     const tasks: Array<[string, () => Promise<unknown>]> = [
       [
@@ -385,10 +496,10 @@ export class GatewayService {
             similarity: null,
             cacheId: null,
             latencyMs,
-            provider: this.llmProvider.providerName,
+            provider: input.completionProviderName,
             promptTokens: completion.promptTokens,
             completionTokens: completion.completionTokens,
-            completionModel: this.completionSettings.model,
+            completionModel: input.completionModel,
             finishReason: completion.finishReason,
             costUsd,
           }),
@@ -413,7 +524,7 @@ export class GatewayService {
           finishReason: completion.finishReason,
           promptHash: input.promptHash,
         },
-        "Response was not cached because the provider did not finish normally",
+        "Response was not cached because it was empty or the provider did not finish normally",
       );
     }
 
@@ -437,6 +548,8 @@ export class GatewayService {
     errorType: string;
     statusCode: number;
   } {
+    // Preserve framework HTTP errors, distinguish known provider/network/database
+    // failures, and use the active stage as a fallback for less specific errors.
     const errorType =
       error instanceof Error ? error.constructor.name : typeof error;
     let category: "http" | "network" | "provider" | "database" | "internal" =
@@ -485,6 +598,8 @@ export class GatewayService {
     operation: string,
     tasks: Array<[name: string, task: () => Promise<unknown>]>,
   ): Promise<void> {
+    // Run independent side effects together and report failures individually;
+    // logs/cache bookkeeping should not change the user-facing result.
     const results = await Promise.allSettled(
       tasks.map(([, task]) => {
         try {

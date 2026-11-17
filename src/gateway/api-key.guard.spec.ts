@@ -11,6 +11,7 @@ describe("ApiKeyGuard", () => {
       headers: Record<string, string>;
       gatewayIdentity?: {
         apiKeyId: string;
+        userId: string | null;
         tenantId: string | null;
         cacheScope: string;
       };
@@ -24,6 +25,7 @@ describe("ApiKeyGuard", () => {
   it("accepts an active unexpired key and attaches its tenant identity", async () => {
     const apiKey = {
       id: "key-id",
+      createdByUserId: "user-id",
       isActive: true,
       tenantId: "tenant-id",
       cacheScope: "tenant",
@@ -54,6 +56,7 @@ describe("ApiKeyGuard", () => {
     await expect(guard.canActivate(context)).resolves.toBe(true);
     expect(request.gatewayIdentity).toEqual({
       apiKeyId: "key-id",
+      userId: "user-id",
       tenantId: "tenant-id",
       cacheScope: "tenant",
     });
@@ -75,6 +78,7 @@ describe("ApiKeyGuard", () => {
   ])("rejects a $label key", async ({ overrides }) => {
     const apiKey = {
       id: "key-id",
+      createdByUserId: null,
       isActive: true,
       tenantId: "tenant-id",
       cacheScope: "private",
@@ -114,6 +118,7 @@ describe("ApiKeyGuard", () => {
     const cache = {
       get: jest.fn<ApiKeyCacheService["get"]>().mockResolvedValue({
         id: "key-id",
+        userId: "user-id",
         tenantId: "tenant-id",
         cacheScope: "tenant",
         expiresAt: null,
@@ -135,6 +140,7 @@ describe("ApiKeyGuard", () => {
     expect(findUnique).not.toHaveBeenCalled();
     expect(request.gatewayIdentity).toEqual({
       apiKeyId: "key-id",
+      userId: "user-id",
       tenantId: "tenant-id",
       cacheScope: "tenant",
     });
@@ -149,6 +155,7 @@ describe("ApiKeyGuard", () => {
     const cache = {
       get: jest.fn<ApiKeyCacheService["get"]>().mockResolvedValue({
         id: "key-id",
+        userId: "user-id",
         tenantId: null,
         cacheScope: "tenant",
         expiresAt: null,

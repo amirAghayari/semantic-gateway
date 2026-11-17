@@ -13,6 +13,9 @@ type RedisControlMock = Pick<
   | "releaseSemaphoreSlot"
   | "acquireLock"
   | "releaseLock"
+  | "get"
+  | "set"
+  | "delete"
 >;
 
 describe("GatewayRequestControlService", () => {
@@ -41,6 +44,9 @@ describe("GatewayRequestControlService", () => {
       releaseLock: jest
         .fn<RedisService["releaseLock"]>()
         .mockResolvedValue(undefined),
+      get: jest.fn<RedisService["get"]>().mockResolvedValue(null),
+      set: jest.fn<RedisService["set"]>().mockResolvedValue(undefined),
+      delete: jest.fn<RedisService["delete"]>().mockResolvedValue(undefined),
       ...redisOverrides,
     } as RedisControlMock;
     const config = {
@@ -91,7 +97,7 @@ describe("GatewayRequestControlService", () => {
     );
   });
 
-  it("serves the result populated while waiting for the coalescing lock", async () => {
+  it("serves the result populated before the coalescing lock is acquired", async () => {
     const { service, redis } = createService({
       acquireLock: jest
         .fn<RedisService["acquireLock"]>()
@@ -116,7 +122,7 @@ describe("GatewayRequestControlService", () => {
     ).resolves.toBe("other request response");
 
     expect(work).not.toHaveBeenCalled();
-    expect(redis.acquireLock).toHaveBeenCalledTimes(1);
+    expect(redis.acquireLock).not.toHaveBeenCalled();
   });
 
   it("rejects requests over the configured rate limit", async () => {
@@ -160,6 +166,41 @@ describe("GatewayRequestControlService", () => {
         async () => "unused",
       ),
     ).rejects.toBeInstanceOf(ServiceUnavailableException);
+  });
+
+  it("writes a short-lived failure marker when the lock holder fails", async () => {
+    const { service, redis } = createService();
+    const work = jest
+      .fn<() => Promise<string>>()
+      .mockRejectedValue(new ServiceUnavailableException());
+
+    await expect(
+      service.execute<string>(
+        "key-1",
+        "lock-1",
+        async () => null,
+        async (value) => value,
+        work,
+      ),
+    ).rejects.toBeInstanceOf(ServiceUnavailableException);
+    expect(redis.set).toHaveBeenCalledWith("gw:fail:lock-1", "1", 5);
+  });
+
+  it("fails fast for waiters when a recent failure marker exists", async () => {
+    const { service, redis } = createService({
+      get: jest.fn<RedisService["get"]>().mockResolvedValue("1"),
+    });
+
+    await expect(
+      service.execute<string>(
+        "key-1",
+        "lock-1",
+        async () => null,
+        async (value) => value,
+        async () => "unused",
+      ),
+    ).rejects.toBeInstanceOf(ServiceUnavailableException);
+    expect(redis.acquireLock).not.toHaveBeenCalled();
   });
 
   it("fails closed when concurrency is already at its limit", async () => {

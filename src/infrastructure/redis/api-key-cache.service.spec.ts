@@ -26,6 +26,7 @@ describe("ApiKeyCacheService", () => {
     const { service, redis } = createService();
     const value = {
       id: "key-id",
+      userId: "user-id",
       tenantId: "tenant-id",
       cacheScope: "tenant",
       expiresAt: null,
@@ -34,7 +35,7 @@ describe("ApiKeyCacheService", () => {
     await service.set("hash", value);
 
     expect(redis.setIfAbsent).toHaveBeenCalledWith(
-      "apikey:hash",
+      "apikey:v2:hash",
       JSON.stringify(value),
       30,
     );
@@ -52,10 +53,6 @@ describe("ApiKeyCacheService", () => {
 
     await service.invalidate("hash");
 
-    expect(redis.set).toHaveBeenCalledWith(
-      "apikey:hash",
-      "__revoked__",
-      60,
-    );
+    expect(redis.set).toHaveBeenCalledWith("apikey:v2:hash", "__revoked__", 60);
   });
 });

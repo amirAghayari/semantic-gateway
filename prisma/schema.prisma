@@ -18,6 +18,13 @@ enum MembershipRole {
   @@map("membership_role")
 }
 
+enum LlmProvider {
+  OPENAI
+  OPENROUTER
+
+  @@map("llm_provider")
+}
+
 // ==========================================
 //  Authentication & Rate Limiting (ApiKeys)
 // ==========================================
@@ -34,6 +41,7 @@ model User {
   passwordResetTokens   PasswordResetToken[]
   authSessions          AuthSession[]
   apiKeysCreated        ApiKey[]
+  providerCredentials   ProviderCredential[]
 
   @@map("users")
 }
@@ -127,8 +135,32 @@ model Tenant {
   memberships TenantMembership[]
   cacheEntries SemanticCache[]
   requestLogs RequestLog[]
+  providerCredentials ProviderCredential[]
 
   @@map("tenants")
+}
+
+model ProviderCredential {
+  id                String     @id @default(uuid())
+  // "tenant:<tenantId>" for workspace-owned credentials, "user:<userId>" for
+  // personal BYOK credentials. Keeping it as a single unique key lets both
+  // scopes coexist without ambiguous NULL semantics in compound uniques.
+  scopeKey          String     @map("scope_key")
+  tenantId          String?    @map("tenant_id")
+  userId            String?    @map("user_id")
+  provider          LlmProvider
+  encryptedApiKey   String     @db.Text @map("encrypted_api_key")
+  keyHint           String     @map("key_hint")
+  defaultModel      String?    @map("default_model")
+  createdAt         DateTime   @default(now()) @map("created_at")
+  updatedAt         DateTime   @updatedAt @map("updated_at")
+  tenant            Tenant?    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  user              User?      @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@unique([scopeKey, provider])
+  @@index([tenantId])
+  @@index([userId])
+  @@map("provider_credentials")
 }
 
 

@@ -1,4 +1,4 @@
-import { NotFoundException } from "@nestjs/common";
+import { BadRequestException, NotFoundException } from "@nestjs/common";
 import { jest, describe, it, expect, beforeEach } from "@jest/globals";
 import { createHash } from "node:crypto";
 import type { ConfigService } from "@nestjs/config";
@@ -81,6 +81,16 @@ describe("ApiKeyManagementService", () => {
       expect.any(Date),
     );
     expect(result.apiKey).not.toHaveProperty("keyHash");
+  });
+
+  it("rejects global cache keys unless the deployment opted in", async () => {
+    await expect(
+      service.create("tenant-id", "user-id", {
+        name: "global key",
+        cacheScope: "global",
+      }),
+    ).rejects.toBeInstanceOf(BadRequestException);
+    expect(repository.create).not.toHaveBeenCalled();
   });
 
   it("does not allow a member to manage workspace keys", async () => {

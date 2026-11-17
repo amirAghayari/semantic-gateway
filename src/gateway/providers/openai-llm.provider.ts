@@ -6,6 +6,7 @@ import {
   getEmbeddingModel,
 } from "../gateway-models.config.js";
 import { LlmProviderException } from "../errors/llm-provider.exception.js";
+import type { ProviderModel } from "../interfaces/llm-provider.interface.js";
 
 type EmbeddingResponse = { data?: Array<{ embedding?: unknown }> };
 type ChatCompletionResponse = {
@@ -26,10 +27,8 @@ export class OpenAiLlmProvider implements ILLMProvider {
   private readonly chatTimeoutMs: number;
 
   constructor(private readonly configService: ConfigService) {
-    const apiKey = this.configService.get<string>("OPENAI_API_KEY");
-    if (!apiKey) throw new Error("OPENAI_API_KEY is not set");
-
-    this.apiKey = apiKey;
+    this.apiKey =
+      this.configService.get<string>("OPENAI_API_KEY")?.trim() ?? "";
     this.embeddingModel = getEmbeddingModel(this.configService);
     this.completionSettings = getCompletionSettings(this.configService);
     this.embeddingTimeoutMs = this.getTimeout(
@@ -47,6 +46,7 @@ export class OpenAiLlmProvider implements ILLMProvider {
         input: text.trim().replace(/\n/g, " "),
       },
       this.embeddingTimeoutMs,
+      this.requireApiKey(this.apiKey),
     );
 
     const embedding = response.data?.[0]?.embedding;
@@ -73,6 +73,8 @@ export class OpenAiLlmProvider implements ILLMProvider {
       temperature?: number;
       topP?: number;
       maxTokens?: number;
+      model?: string;
+      apiKey?: string;
     } = {},
   ): Promise<{
     content: string;
@@ -83,7 +85,7 @@ export class OpenAiLlmProvider implements ILLMProvider {
     const completion = await this.openAiRequest<ChatCompletionResponse>(
       "/chat/completions",
       {
-        model: this.completionSettings.model,
+        model: options.model ?? this.completionSettings.model,
         messages: [
           ...((options.systemPrompt ?? this.completionSettings.systemPrompt)
             ? [
@@ -102,6 +104,7 @@ export class OpenAiLlmProvider implements ILLMProvider {
         max_tokens: options.maxTokens ?? this.completionSettings.maxTokens,
       },
       this.chatTimeoutMs,
+      this.requireApiKey(options.apiKey ?? this.apiKey),
     );
 
     const choice = completion.choices?.[0];
@@ -127,6 +130,48 @@ export class OpenAiLlmProvider implements ILLMProvider {
     };
   }
 
+  async listModels(apiKey: string): Promise<ProviderModel[]> {
+    let response: Response;
+    try {
+      response = await fetch("https://api.openai.com/v1/models", {
+        method: "GET",
+        headers: { Authorization: `Bearer ${this.requireApiKey(apiKey)}` },
+        signal: AbortSignal.timeout(this.chatTimeoutMs),
+      });
+    } catch (error) {
+      const message =
+        error instanceof Error ? error.message : "Network request failed";
+      throw new LlmProviderException(
+        `OpenAI network request failed: ${message}`,
+        "openai",
+        undefined,
+        true,
+      );
+    }
+
+    if (!response.ok) {
+      throw new LlmProviderException(
+        `OpenAI model listing failed with status ${response.status}`,
+        "openai",
+        response.status,
+        response.status === 429 || response.status >= 500,
+      );
+    }
+    try {
+      const result = (await response.json()) as {
+        data?: Array<{ id?: unknown }>;
+      };
+      return this.parseModels(result.data);
+    } catch (error) {
+      if (error instanceof LlmProviderException) throw error;
+      throw new LlmProviderException(
+        "OpenAI returned an invalid model list",
+        "openai",
+        response.status,
+      );
+    }
+  }
+
   private getTimeout(key: string, defaultValue: number): number {
     const timeout = Number(
       this.configService.get<string | number>(key, defaultValue),
@@ -141,13 +186,14 @@ export class OpenAiLlmProvider implements ILLMProvider {
     path: string,
     body: Record<string, unknown>,
     timeoutMs: number,
+    apiKey: string,
   ): Promise<T> {
     let response: Response;
     try {
       response = await fetch(`https://api.openai.com/v1${path}`, {
         method: "POST",
         headers: {
-          Authorization: `Bearer ${this.apiKey}`,
+          Authorization: `Bearer ${apiKey}`,
           "Content-Type": "application/json",
         },
         body: JSON.stringify(body),
@@ -165,14 +211,8 @@ export class OpenAiLlmProvider implements ILLMProvider {
     }
 
     if (!response.ok) {
-      let errorText: string;
-      try {
-        errorText = await response.text();
-      } catch {
-        errorText = response.statusText;
-      }
       throw new LlmProviderException(
-        `OpenAI API request failed with status ${response.status}: ${errorText}`,
+        `OpenAI API request failed with status ${response.status}`,
         "openai",
         response.status,
         response.status === 429 || response.status >= 500,
@@ -188,5 +228,28 @@ export class OpenAiLlmProvider implements ILLMProvider {
         response.status,
       );
     }
+  }
+
+  private requireApiKey(apiKey: string | undefined): string {
+    if (!apiKey) {
+      throw new Error("OPENAI_API_KEY is not configured");
+    }
+    return apiKey;
+  }
+
+  private parseModels(
+    data: Array<{ id?: unknown }> | undefined,
+  ): ProviderModel[] {
+    if (!Array.isArray(data)) {
+      throw new LlmProviderException(
+        "OpenAI returned an invalid model list",
+        "openai",
+      );
+    }
+    return data
+      .map((item) => item.id)
+      .filter((id): id is string => typeof id === "string")
+      .map((id) => ({ id }))
+      .sort((left, right) => left.id.localeCompare(right.id));
   }
 }

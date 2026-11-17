@@ -1,8 +1,4 @@
-import {
-  BadRequestException,
-  ForbiddenException,
-  UnauthorizedException,
-} from "@nestjs/common";
+import { BadRequestException, UnauthorizedException } from "@nestjs/common";
 import { jest, describe, it, expect, beforeEach } from "@jest/globals";
 import { createHash } from "node:crypto";
 import * as argon2 from "argon2";
@@ -391,7 +387,7 @@ describe("AuthService", () => {
 
     await expect(
       service.login("a@b.com", "correct-password"),
-    ).rejects.toBeInstanceOf(ForbiddenException);
+    ).rejects.toBeInstanceOf(UnauthorizedException);
     await expect(
       service.login("a@b.com", "wrong-password"),
     ).rejects.toBeInstanceOf(UnauthorizedException);

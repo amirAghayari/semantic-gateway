@@ -7,6 +7,34 @@ import { fingerprintCacheContext } from "../cache/cache-context.js";
 export class PrismaGatewayRepository implements IGatewayRepository {
   constructor(private readonly prisma: PrismaService) {}
 
+  async findExactCache(
+    promptHash: string,
+    context: Parameters<IGatewayRepository["findExactCache"]>[1],
+  ) {
+    const contextHash = fingerprintCacheContext(context);
+
+    // Exact repeat: hits the prompt-hash index and avoids the vector scan.
+    const results = await this.prisma.$queryRaw<
+      Array<{
+        id: string;
+        response: string;
+      }>
+    >`
+      SELECT id, response
+      FROM semantic_cache
+      WHERE prompt_hash = ${promptHash}
+        AND embedding_model = ${context.embeddingModel}
+        AND cache_scope = ${context.scope.type}
+        AND api_key_id IS NOT DISTINCT FROM ${context.scope.apiKeyId}
+        AND tenant_id IS NOT DISTINCT FROM ${context.scope.tenantId}
+        AND cache_context_hash = ${contextHash}
+      ORDER BY created_at DESC
+      LIMIT 1;
+    `;
+
+    return results.length > 0 ? { ...results[0], similarity: 1 } : null;
+  }
+
   async findSimilarCache(
     embedding: number[],
     threshold: number,

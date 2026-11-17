@@ -70,6 +70,6 @@ import { AuthAccessGuard } from "./guards/auth-access.guard.js";
     SmtpEmailSender,
     { provide: EMAIL_SENDER, useExisting: SmtpEmailSender },
   ],
-  exports: [AuthAccessGuard, JwtModule],
+  exports: [AuthAccessGuard, AuthRateLimitGuard, JwtModule],
 })
 export class AuthModule {}

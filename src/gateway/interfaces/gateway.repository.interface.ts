@@ -6,6 +6,15 @@ export type CacheScope =
   | { type: "global"; apiKeyId: null; tenantId: null };
 
 export interface IGatewayRepository {
+  findExactCache(
+    promptHash: string,
+    context: CacheContext,
+  ): Promise<{
+    id: string;
+    response: string;
+    similarity: number;
+  } | null>;
+
   findSimilarCache(
     embedding: number[],
     threshold: number,

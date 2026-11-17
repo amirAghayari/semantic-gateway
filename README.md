@@ -16,11 +16,25 @@ docker compose up --build
 
 The API is at `http://localhost:3000/api/health`. PostgreSQL is exposed on 5433 and Redis on 6379. The local database credentials in `.env.example` are for development only.
 
-Before the first start, fill in `AUTH_ACCESS_TOKEN_SECRET` (at least 32 random bytes) and the API key for the selected `LLM_PROVIDER` (`OPENAI_API_KEY` or `OPENROUTER_API_KEY`). A suitable secret can be generated with:
+Before the first start, fill in `AUTH_ACCESS_TOKEN_SECRET` (at least 32 random bytes), `PROVIDER_CREDENTIAL_ENCRYPTION_KEY` (32 random bytes encoded as 64 hexadecimal characters), and the API key for the selected `LLM_PROVIDER` (`OPENAI_API_KEY` or `OPENROUTER_API_KEY`). A suitable secret can be generated with:
 
 ```bash
 node -e "console.log(require('node:crypto').randomBytes(48).toString('base64url'))"
+node -e "console.log(require('node:crypto').randomBytes(32).toString('hex'))"
 ```
+
+### User-owned provider credentials (BYOK)
+
+Users can connect their own OpenAI or OpenRouter API keys through the authenticated provider-credentials endpoints:
+
+- `PUT /api/me/provider-credentials/:provider` with `{"apiKey":"..."}` validates and stores the key encrypted for the current user.
+- `GET /api/me/provider-credentials/:provider/models` lists models available to that key.
+- `PATCH /api/me/provider-credentials/:provider/default-model` with `{"model":"..."}` sets the provider's default model.
+- `GET /api/me/provider-credentials` lists connected providers and masked key hints; `DELETE /api/me/provider-credentials/:provider` disconnects one.
+
+Workspace-owned credentials are managed by workspace owners and admins at the same paths under `/api/tenants/:tenantId/provider-credentials`. They are preferred over personal credentials when a Gateway request selects a provider, so keys keep working after the member that connected the key leaves the workspace. Personal credentials remain supported as a fallback for keys created by the account that connected them.
+
+The secret is encrypted with AES-256-GCM using `PROVIDER_CREDENTIAL_ENCRYPTION_KEY`; keep this key in a secret manager and back it up securely. Losing or rotating it without re-encrypting stored credentials makes those credentials unavailable. Gateway requests may include `provider` and optionally `model`, for example `{"prompt":"Hello","provider":"openrouter","model":"anthropic/claude-sonnet-4.6"}`. If only `provider` is sent, its saved default model is used. Personal credentials are only used for API keys created by the same account; workspace credentials are available to every API key in that workspace. Requests without a provider continue using the server-configured default. Embeddings continue using the server-configured provider and embedding model; user-owned credentials are used for completion requests.
 
 ## Gateway keys and cache isolation
 
@@ -43,19 +57,19 @@ Cache isolation is controlled per API key, with `CACHE_SCOPE` providing the defa
 
 - `private` (default): a cache entry is visible only to the API key that created it.
 - `tenant`: keys assigned to the same `tenant_id` share entries; keys without a tenant are rejected.
-- `global`: all API keys share entries. Enable this only when responses are safe to share.
+- `global`: all API keys share entries. This is disabled by default because one workspace could otherwise seed responses served to every other workspace. Set `ALLOW_GLOBAL_CACHE_SCOPE=true` to enable it; otherwise global keys are rejected at creation and existing global keys are downgraded to private.
 
 The default is stored on each key at creation time, so changing `CACHE_SCOPE` later does not widen the scope of existing keys.
 
 Raw prompts are not stored by default (`STORE_PROMPTS=false`). A SHA-256 `prompt_hash` is always stored so debugging and exact-request analysis remain possible without retaining prompt text. If prompts are enabled, stored prompts in both cache records and request logs are redacted after `PROMPT_RETENTION_DAYS`. Cache entries (including generated responses) are removed after `CACHE_RETENTION_DAYS`, and request logs are deleted after `REQUEST_LOG_RETENTION_DAYS`. Cleanup runs at startup and once a day; a PostgreSQL advisory transaction lock ensures only one application instance performs a cleanup at a time. Prompts are still sent to the configured LLM provider to process the request.
 
-Gateway traffic is limited per API key by `GATEWAY_REQUEST_LIMIT` within `GATEWAY_REQUEST_WINDOW_SECONDS` (defaults: 60 requests per 60 seconds) and `GATEWAY_MAX_CONCURRENT_REQUESTS` (default: 5). Redis provides distributed enforcement and request coalescing for identical prompts within the same cache context. Production fails closed if Redis-backed rate limiting or concurrency control is unavailable. A rejected request returns `429` with `Retry-After`, `RateLimit-Limit`, `RateLimit-Remaining`, and `RateLimit-Reset` headers. The fixed-window request limit is not a monetary budget; request logs record token usage and an estimated `cost_usd` where provider usage is available, but billing is not implemented.
+Gateway traffic is limited per API key by `GATEWAY_REQUEST_LIMIT` within `GATEWAY_REQUEST_WINDOW_SECONDS` (defaults: 60 requests per 60 seconds) and `GATEWAY_MAX_CONCURRENT_REQUESTS` (default: 5). Redis provides distributed enforcement and request coalescing for identical prompts within the same cache context. Production fails closed if Redis-backed rate limiting or concurrency control is unavailable. A rejected request returns `429` with `Retry-After`, `RateLimit-Limit`, `RateLimit-Remaining`, and `RateLimit-Reset` headers. The fixed-window request limit is not a monetary budget; request logs record token usage and an estimated `cost_usd` where provider usage is available (`cost_usd` is `NULL`, not zero, when the deployment has no price for the selected model), but billing is not implemented.
 
 API key metadata is cached in Redis for `API_KEY_CACHE_TTL_SECONDS` (default: 30) to keep authentication off the database hot path. Revoking a key invalidates the cache immediately. The key's `last_used_at` is updated when the metadata cache is refreshed.
 
-Each semantic cache lookup is isolated by a fingerprinted `CacheContext`: cache scope, embedding model, completion model, the SHA-256 version of the effective system prompt, and generation parameters (`COMPLETION_TEMPERATURE`, `COMPLETION_TOP_P`, `COMPLETION_MAX_TOKENS`). Changing any of these creates a distinct cache namespace. Add any future response-affecting provider option to this context and to the actual provider request together.
+Each semantic cache lookup is isolated by a fingerprinted `CacheContext`: cache scope, embedding model, completion provider, credential identity, and model, the SHA-256 version of the effective system prompt, and generation parameters (`COMPLETION_TEMPERATURE`, `COMPLETION_TOP_P`, `COMPLETION_MAX_TOKENS`). Changing any of these creates a distinct cache namespace. Add any future response-affecting provider option to this context and to the actual provider request together.
 
-Embedding vectors are cached in Redis for `EMBEDDING_CACHE_TTL_SECONDS` (default: 86400) under the embedding model and prompt hash. Responses whose provider `finish_reason` is `length` or `content_filter` are returned but not written to the semantic cache, so truncated or filtered output cannot be served to other requests. Redis hot-cache entries use `HOT_CACHE_TTL_SECONDS` (default: 3600).
+Embedding vectors are cached in Redis for `EMBEDDING_CACHE_TTL_SECONDS` (default: 86400) under the embedding model and prompt hash. Responses whose provider `finish_reason` is `length` or `content_filter` (and empty responses) are returned but never written to either cache, so truncated or filtered output cannot be served to other requests. Redis hot-cache entries use `HOT_CACHE_TTL_SECONDS` (default: 3600). Exact prompt repeats are served from a `prompt_hash` lookup before the vector scan.
 
 Example request:
 
@@ -77,10 +91,10 @@ Different prompts can still create similar cache entries concurrently. Semantic 
 - `POST /api/auth/register`, `POST /api/auth/verify-email`, and `POST /api/auth/resend-verification` manage account registration and email verification.
 - `GET /api/auth/verify-email?token=...` is the browser-friendly link embedded in verification emails. It renders a small HTML result page.
 - `GET /api/auth/password-reset/confirm?token=...` renders a password reset form, and `POST /api/auth/password-reset/confirm-form` handles that form. Set `FRONTEND_URL` to redirect email links to a dedicated frontend instead.
-- `POST /api/auth/login`, `POST /api/auth/refresh`, `POST /api/auth/logout`, and `GET /api/auth/me` manage refresh-cookie sessions and access tokens. Access tokens are short-lived (`15` minutes) and refresh cookies are rotated with reuse detection.
+- `POST /api/auth/login`, `POST /api/auth/refresh`, `POST /api/auth/logout`, and `GET /api/auth/me` manage refresh-cookie sessions and access tokens. Access tokens are short-lived (`15` minutes) and refresh cookies are rotated with reuse detection. A refresh token that was rotated less than 15 seconds ago can still mint one replacement, so two tabs refreshing at the same time do not log the session out; reuse outside that window revokes the whole token family.
 - `POST /api/auth/password-reset/request` and `POST /api/auth/password-reset/confirm` handle JSON password recovery.
 - `GET /api/tenants/:tenantId/api-keys`, `POST /api/tenants/:tenantId/api-keys`, and `DELETE /api/tenants/:tenantId/api-keys/:keyId` manage workspace keys.
-- `POST /api/gateway/query` embeds the prompt, checks the scoped semantic cache, and calls the configured provider on a miss.
+- `POST /api/gateway/query` embeds the prompt, checks the scoped semantic cache, and calls the request-selected provider (or configured default) on a miss.
 
 All API routes use the standard success/error envelope. Swagger is available at `/docs`; set `SWAGGER_ENABLED=false` to disable it in production. `/api/health/live` checks that the process is responding; `/api/health/ready` checks PostgreSQL and, in production, Redis. The legacy `/api/health` endpoint remains a liveness response. `/api/metrics` exports Prometheus-format request duration, outcome, and token-usage counters; set `METRICS_TOKEN` (at least 32 bytes) in production and scrape each application instance.
 
@@ -90,7 +104,7 @@ Set `TRUST_PROXY` to the number of reverse-proxy hops in front of the API (usual
 
 Before deploying the backend:
 
-1. Set `NODE_ENV=production`, `DATABASE_URL`, `REDIS_URL`, `AUTH_ACCESS_TOKEN_SECRET` (at least 32 bytes), a valid HTTPS `APP_URL`, `API_PUBLIC_URL`, the selected provider credential, and working `SMTP_HOST`/`SMTP_FROM` settings.
+1. Set `NODE_ENV=production`, `DATABASE_URL`, `REDIS_URL`, `AUTH_ACCESS_TOKEN_SECRET` (at least 32 bytes), `PROVIDER_CREDENTIAL_ENCRYPTION_KEY` (64 hex characters), a valid HTTPS `APP_URL`, `API_PUBLIC_URL`, the selected provider credential, and working `SMTP_HOST`/`SMTP_FROM` settings.
 2. Set `CORS_ORIGINS` to a comma-separated list of exact HTTPS frontend origins, `METRICS_TOKEN` to a random secret of at least 32 bytes, `TRUST_PROXY` to the number of proxy hops, and `SWAGGER_ENABLED=false` unless `/docs` is protected. Set `SMTP_PORT`, `SMTP_SECURE`, and SMTP authentication consistently with the mail provider. Do not commit secret values.
 3. Apply the checked-in database migrations with `npm run db:deploy`; confirm pgvector is available to the PostgreSQL role and test a backup restore. The embedding column is fixed at 1536 dimensions; changing embedding models with a different dimension requires a migration and re-embedding plan.
 4. Configure HTTPS termination, access to `/docs` as appropriate, and alerts for readiness failures and provider errors. Helmet security headers are enabled by the application; Swagger's inline UI is excluded from CSP enforcement.
@@ -107,7 +121,7 @@ npm run db:generate
 npm run start:dev
 ```
 
-Start the database services first with `docker compose up postgres redis -d`. Copy `.env.example` to `.env` before running commands that load Prisma config, then set `AUTH_ACCESS_TOKEN_SECRET` and the provider API key. The sample database URL uses port `5433` because that is the host port published by Docker Compose; inside Compose, the API uses `postgres:5432`.
+Start the database services first with `docker compose up postgres redis -d`. Copy `.env.example` to `.env` before running commands that load Prisma config, then set `AUTH_ACCESS_TOKEN_SECRET`, `PROVIDER_CREDENTIAL_ENCRYPTION_KEY`, and the provider API key. The sample database URL uses port `5433` because that is the host port published by Docker Compose; inside Compose, the API uses `postgres:5432`.
 
 ## Prisma and pgvector
 

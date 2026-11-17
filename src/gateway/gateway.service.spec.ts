@@ -22,15 +22,24 @@ import { GatewayRequestControlService } from "./gateway-request-control.service.
 import { GatewayMetricsService } from "./metrics/gateway-metrics.service.js";
 import { ModelPricingService } from "./cost/model-pricing.service.js";
 import { REQUEST_LOG_REPOSITORY } from "./interfaces/request-log.repository.interface.js";
+import { CompletionProviderRegistry } from "./completion-provider.registry.js";
+import { ProviderCredentialsService } from "../provider-credentials/provider-credentials.service.js";
 
 describe("GatewayService", () => {
   let service: GatewayService;
   let mockGatewayRepository: jest.Mocked<IGatewayRepository>;
   let mockLlmProvider: jest.Mocked<ILLMProvider>;
   let mockRequestLogRepository: { create: jest.Mock };
+  let mockHotCache: {
+    get: jest.Mock<() => Promise<string | null>>;
+    set: jest.Mock<() => Promise<void>>;
+  };
 
   beforeEach(async () => {
     mockGatewayRepository = {
+      findExactCache: jest
+        .fn<IGatewayRepository["findExactCache"]>()
+        .mockResolvedValue(null),
       findSimilarCache: jest
         .fn<IGatewayRepository["findSimilarCache"]>()
         .mockResolvedValue(null),
@@ -60,6 +69,10 @@ describe("GatewayService", () => {
     mockRequestLogRepository = {
       create: jest.fn<() => Promise<void>>().mockResolvedValue(undefined),
     };
+    mockHotCache = {
+      get: jest.fn<() => Promise<string | null>>().mockResolvedValue(null),
+      set: jest.fn<() => Promise<void>>().mockResolvedValue(undefined),
+    };
 
     const module: TestingModule = await Test.createTestingModule({
       providers: [
@@ -67,8 +80,22 @@ describe("GatewayService", () => {
         { provide: GATEWAY_REPOSITORY, useValue: mockGatewayRepository },
         { provide: LLM_PROVIDER, useValue: mockLlmProvider },
         {
+          provide: CompletionProviderRegistry,
+          useValue: { get: jest.fn().mockReturnValue(mockLlmProvider) },
+        },
+        {
+          provide: ProviderCredentialsService,
+          useValue: {
+            resolveForGateway: async () => ({
+              apiKey: "user-secret",
+              model: "user-model",
+              cacheIdentity: "credential-1:123",
+            }),
+          },
+        },
+        {
           provide: HOT_CACHE,
-          useValue: { get: async () => null, set: async () => undefined },
+          useValue: mockHotCache,
         },
         CacheContextService,
         RequestLogService,
@@ -154,6 +181,7 @@ describe("GatewayService", () => {
 
     const result = await service.processRequest("Test prompt", {
       apiKeyId: "key-1",
+      userId: null,
       tenantId: null,
       cacheScope: "private",
     } satisfies GatewayIdentity);
@@ -165,11 +193,32 @@ describe("GatewayService", () => {
     );
   });
 
+  it("serves exact prompt repeats from the prompt hash index", async () => {
+    mockGatewayRepository.findExactCache.mockResolvedValue({
+      id: "cache-exact",
+      response: "Exact cached response",
+      similarity: 1,
+    });
+
+    const result = await service.processRequest("Test prompt", {
+      apiKeyId: "key-1",
+      userId: null,
+      tenantId: null,
+      cacheScope: "private",
+    } satisfies GatewayIdentity);
+
+    expect(result.source).toBe("cache");
+    expect(result.response).toBe("Exact cached response");
+    expect(mockGatewayRepository.findSimilarCache).not.toHaveBeenCalled();
+    expect(mockLlmProvider.generateEmbedding).not.toHaveBeenCalled();
+  });
+
   it("should call LLM provider on cache MISS", async () => {
     mockGatewayRepository.findSimilarCache.mockResolvedValue(null);
 
     const result = await service.processRequest("New prompt", {
       apiKeyId: "key-1",
+      userId: null,
       tenantId: null,
       cacheScope: "private",
     } satisfies GatewayIdentity);
@@ -178,6 +227,37 @@ describe("GatewayService", () => {
     expect(result.response).toBe("Mocked LLM Response");
     expect(mockLlmProvider.chatCompletion).toHaveBeenCalled();
     expect(mockGatewayRepository.saveToCache).toHaveBeenCalled();
+  });
+
+  it("uses the connected provider key and selected model for completion", async () => {
+    const result = await service.processRequest(
+      "New prompt",
+      {
+        apiKeyId: "key-1",
+        userId: "user-1",
+        tenantId: null,
+        cacheScope: "private",
+      } satisfies GatewayIdentity,
+      { provider: "openrouter", model: "anthropic/claude-sonnet-4.6" },
+    );
+
+    expect(result.source).toBe("llm");
+    expect(mockLlmProvider.chatCompletion).toHaveBeenCalledWith(
+      "New prompt",
+      expect.objectContaining({
+        apiKey: "user-secret",
+        model: "anthropic/claude-sonnet-4.6",
+      }),
+    );
+    expect(mockGatewayRepository.findSimilarCache).toHaveBeenCalledWith(
+      expect.any(Array),
+      0.92,
+      expect.objectContaining({
+        completionProvider: "openrouter",
+        completionCredential: "credential-1:123",
+        completionModel: "anthropic/claude-sonnet-4.6",
+      }),
+    );
   });
 
   it("does not cache truncated provider responses", async () => {
@@ -191,12 +271,14 @@ describe("GatewayService", () => {
 
     const result = await service.processRequest("New prompt", {
       apiKeyId: "key-1",
+      userId: null,
       tenantId: null,
       cacheScope: "private",
     } satisfies GatewayIdentity);
 
     expect(result.source).toBe("llm");
     expect(mockGatewayRepository.saveToCache).not.toHaveBeenCalled();
+    expect(mockHotCache.set).not.toHaveBeenCalled();
     expect(mockRequestLogRepository.create).toHaveBeenCalledWith(
       expect.objectContaining({ finishReason: "length" }),
     );
@@ -210,6 +292,7 @@ describe("GatewayService", () => {
     await expect(
       service.processRequest("New prompt", {
         apiKeyId: "key-1",
+        userId: null,
         tenantId: null,
         cacheScope: "private",
       }),

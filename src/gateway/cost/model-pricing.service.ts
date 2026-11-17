@@ -35,13 +35,18 @@ export class ModelPricingService {
     model: string,
     promptTokens: number,
     completionTokens: number,
-  ): number {
-    const defaults = DEFAULT_PRICING[model] ?? {
-      inputPer1M: 0,
-      outputPer1M: 0,
-    };
-    const inputRate = this.promptCostPer1M ?? defaults.inputPer1M;
-    const outputRate = this.completionCostPer1M ?? defaults.outputPer1M;
+  ): number | null {
+    const defaults = DEFAULT_PRICING[model];
+    const hasConfiguredRate =
+      this.promptCostPer1M !== undefined ||
+      this.completionCostPer1M !== undefined;
+    if (!defaults && !hasConfiguredRate) {
+      // Reporting zero for an unknown model hides real spend. Persist null so
+      // consumers can distinguish "free" from "price not known".
+      return null;
+    }
+    const inputRate = this.promptCostPer1M ?? defaults?.inputPer1M ?? 0;
+    const outputRate = this.completionCostPer1M ?? defaults?.outputPer1M ?? 0;
     const safePromptTokens = this.nonNegative(promptTokens);
     const safeCompletionTokens = this.nonNegative(completionTokens);
 
