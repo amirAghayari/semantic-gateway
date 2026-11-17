@@ -14,7 +14,7 @@ Copy-Item .env.example .env # PowerShell; use cp on macOS/Linux
 docker compose up --build
 ```
 
-The API is at `http://localhost:3000/api/health`. PostgreSQL is exposed on 5433 and Redis on 6379. The local database credentials in `.env.example` are for development only.
+The API is at `http://localhost:3101/api/health` by default. Set `API_HOST_PORT` in `.env` to change the host port. PostgreSQL is exposed on 5433 and Redis on 6379. The local database credentials in `.env.example` are for development only.
 
 Before the first start, fill in `AUTH_ACCESS_TOKEN_SECRET` (at least 32 random bytes), `PROVIDER_CREDENTIAL_ENCRYPTION_KEY` (32 random bytes encoded as 64 hexadecimal characters), and the API key for the selected `LLM_PROVIDER` (`OPENAI_API_KEY` or `OPENROUTER_API_KEY`). A suitable secret can be generated with:
 
@@ -74,7 +74,7 @@ Embedding vectors are cached in Redis for `EMBEDDING_CACHE_TTL_SECONDS` (default
 Example request:
 
 ```bash
-curl http://localhost:3000/api/gateway/query \
+curl http://localhost:3101/api/gateway/query \
   -H 'content-type: application/json' \
   -H 'x-api-key: <your-key>' \
   -d '{"prompt":"Hello"}'

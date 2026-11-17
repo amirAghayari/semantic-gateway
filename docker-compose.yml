@@ -11,7 +11,7 @@ services:
       DATABASE_URL: postgresql://app:app_dev_password@postgres:5432/semantic_gateway?schema=public
       REDIS_URL: redis://redis:6379
     ports:
-      - "3000:3000"
+      - "${API_HOST_PORT:-3101}:3000"
     volumes:
       - .:/app
       - node_modules:/app/node_modules
