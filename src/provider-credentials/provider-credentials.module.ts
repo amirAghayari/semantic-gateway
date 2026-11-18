@@ -6,6 +6,8 @@ import { CredentialEncryptionService } from "./credential-encryption.service.js"
 import { ProviderCredentialsController } from "./provider-credentials.controller.js";
 import { TenantProviderCredentialsController } from "./tenant-provider-credentials.controller.js";
 import { ProviderCredentialsService } from "./provider-credentials.service.js";
+import { PrismaProviderCredentialsRepository } from "./repositories/prisma-provider-credentials.repository.js";
+import { PROVIDER_CREDENTIALS_REPOSITORY } from "./interfaces/provider-credentials.repository.interface.js";
 
 @Module({
   imports: [AuthModule, PrismaModule, GatewayProvidersModule],
@@ -13,7 +15,15 @@ import { ProviderCredentialsService } from "./provider-credentials.service.js";
     ProviderCredentialsController,
     TenantProviderCredentialsController,
   ],
-  providers: [CredentialEncryptionService, ProviderCredentialsService],
+  providers: [
+    CredentialEncryptionService,
+    ProviderCredentialsService,
+    PrismaProviderCredentialsRepository,
+    {
+      provide: PROVIDER_CREDENTIALS_REPOSITORY,
+      useExisting: PrismaProviderCredentialsRepository,
+    },
+  ],
   exports: [ProviderCredentialsService],
 })
 export class ProviderCredentialsModule {}

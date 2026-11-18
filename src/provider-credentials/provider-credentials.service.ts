@@ -2,12 +2,11 @@ import {
   BadGatewayException,
   BadRequestException,
   ForbiddenException,
+  Inject,
   Injectable,
   NotFoundException,
   ServiceUnavailableException,
 } from "@nestjs/common";
-import { LlmProvider, MembershipRole } from "@prisma/client";
-import { PrismaService } from "../infrastructure/prisma/prisma.service.js";
 import {
   CompletionProviderRegistry,
   type CompletionProviderName,
@@ -15,6 +14,10 @@ import {
 import type { ProviderModel } from "../gateway/interfaces/llm-provider.interface.js";
 import { LlmProviderException } from "../gateway/errors/llm-provider.exception.js";
 import { CredentialEncryptionService } from "./credential-encryption.service.js";
+import {
+  PROVIDER_CREDENTIALS_REPOSITORY,
+  type IProviderCredentialsRepository,
+} from "./interfaces/provider-credentials.repository.interface.js";
 
 const MODEL_CACHE_TTL_MS = 5 * 60 * 1000;
 const MODEL_CACHE_MAX_ENTRIES = 200;
@@ -37,14 +40,6 @@ type CredentialRow = {
   updatedAt: Date;
 };
 
-const SUMMARY_SELECT = {
-  provider: true,
-  keyHint: true,
-  defaultModel: true,
-  createdAt: true,
-  updatedAt: true,
-} as const;
-
 @Injectable()
 export class ProviderCredentialsService {
   // Listing models is an outbound provider call; cache it briefly so repeated
@@ -55,7 +50,8 @@ export class ProviderCredentialsService {
   >();
 
   constructor(
-    private readonly prisma: PrismaService,
+    @Inject(PROVIDER_CREDENTIALS_REPOSITORY)
+    private readonly repository: IProviderCredentialsRepository,
     private readonly encryption: CredentialEncryptionService,
     private readonly providers: CompletionProviderRegistry,
   ) {}
@@ -191,15 +187,7 @@ export class ProviderCredentialsService {
   private async listScope(
     scope: CredentialScope,
   ): Promise<ProviderCredentialSummary[]> {
-    const credentials = await this.prisma.providerCredential.findMany({
-      where: { scopeKey: this.scopeKey(scope) },
-      select: SUMMARY_SELECT,
-      orderBy: { provider: "asc" },
-    });
-    return credentials.map((credential) => ({
-      ...credential,
-      provider: this.toProviderName(credential.provider),
-    }));
+    return this.repository.list(this.scopeKey(scope));
   }
 
   private async connectScope(
@@ -215,15 +203,11 @@ export class ProviderCredentialsService {
       );
     }
 
-    const providerId = this.toProviderId(provider);
     const scopeKey = this.scopeKey(scope);
-    const previousDefaultModel =
-      (
-        await this.prisma.providerCredential.findUnique({
-          where: { scopeKey_provider: { scopeKey, provider: providerId } },
-          select: { defaultModel: true },
-        })
-      )?.defaultModel ?? null;
+    const previousDefaultModel = await this.repository.findDefaultModel(
+      scopeKey,
+      provider,
+    );
     // Keep the saved default when the replacement key can still use it; only
     // force a reselection when the model is no longer available.
     const preservedDefaultModel =
@@ -235,30 +219,17 @@ export class ProviderCredentialsService {
       apiKey,
       this.credentialContext(scope, provider),
     );
-    const credential = await this.prisma.providerCredential.upsert({
-      where: { scopeKey_provider: { scopeKey, provider: providerId } },
-      create: {
-        scopeKey,
-        tenantId: scope.type === "tenant" ? scope.tenantId : null,
-        userId: actorUserId,
-        provider: providerId,
-        encryptedApiKey,
-        keyHint: apiKey.slice(-4),
-        defaultModel: preservedDefaultModel,
-      },
-      update: {
-        userId: actorUserId,
-        encryptedApiKey,
-        keyHint: apiKey.slice(-4),
-        defaultModel: preservedDefaultModel,
-      },
-      select: SUMMARY_SELECT,
+    const credential = await this.repository.upsert({
+      scopeKey,
+      tenantId: scope.type === "tenant" ? scope.tenantId : null,
+      actorUserId,
+      provider,
+      encryptedApiKey,
+      keyHint: apiKey.slice(-4),
+      defaultModel: preservedDefaultModel,
     });
     this.invalidateModelCache(scope, provider);
-    return {
-      ...credential,
-      provider: this.toProviderName(credential.provider),
-    };
+    return credential;
   }
 
   private async listModelsScope(
@@ -294,37 +265,23 @@ export class ProviderCredentialsService {
       );
     }
 
-    const updated = await this.prisma.providerCredential.update({
-      where: { id: credential.id },
-      data: { defaultModel: model },
-      select: SUMMARY_SELECT,
-    });
+    const updated = await this.repository.setDefaultModel(credential.id, model);
     this.invalidateModelCache(scope, provider);
-    return {
-      ...updated,
-      provider: this.toProviderName(updated.provider),
-    };
+    return updated;
   }
 
   private async disconnectScope(
     scope: CredentialScope,
     provider: CompletionProviderName,
   ): Promise<{ message: string }> {
-    const credential = await this.prisma.providerCredential.findUnique({
-      where: {
-        scopeKey_provider: {
-          scopeKey: this.scopeKey(scope),
-          provider: this.toProviderId(provider),
-        },
-      },
-      select: { id: true },
-    });
+    const credential = await this.repository.find(
+      this.scopeKey(scope),
+      provider,
+    );
     if (!credential) {
       throw new NotFoundException("Provider credential not found");
     }
-    await this.prisma.providerCredential.delete({
-      where: { id: credential.id },
-    });
+    await this.repository.delete(credential.id);
     this.invalidateModelCache(scope, provider);
     return { message: "Provider credential disconnected." };
   }
@@ -348,34 +305,15 @@ export class ProviderCredentialsService {
     scope: CredentialScope,
     provider: CompletionProviderName,
   ): Promise<CredentialRow | null> {
-    return this.prisma.providerCredential.findUnique({
-      where: {
-        scopeKey_provider: {
-          scopeKey: this.scopeKey(scope),
-          provider: this.toProviderId(provider),
-        },
-      },
-      select: {
-        id: true,
-        encryptedApiKey: true,
-        defaultModel: true,
-        updatedAt: true,
-      },
-    });
+    return this.repository.find(this.scopeKey(scope), provider);
   }
 
   private async assertCanManageTenant(
     tenantId: string,
     userId: string,
   ): Promise<void> {
-    const membership = await this.prisma.tenantMembership.findUnique({
-      where: { userId_tenantId: { userId, tenantId } },
-      select: { role: true },
-    });
-    if (
-      membership?.role !== MembershipRole.OWNER &&
-      membership?.role !== MembershipRole.ADMIN
-    ) {
+    const role = await this.repository.findMembershipRole(userId, tenantId);
+    if (role !== "OWNER" && role !== "ADMIN") {
       throw new NotFoundException("Workspace not found");
     }
   }
@@ -458,10 +396,6 @@ export class ProviderCredentialsService {
       : `user:${scope.userId}`;
   }
 
-  private toProviderId(provider: CompletionProviderName): LlmProvider {
-    return provider === "openai" ? LlmProvider.OPENAI : LlmProvider.OPENROUTER;
-  }
-
   private credentialContext(
     scope: CredentialScope,
     provider: CompletionProviderName,
@@ -471,9 +405,5 @@ export class ProviderCredentialsService {
     return scope.type === "tenant"
       ? `tenant:${scope.tenantId}:${provider}`
       : `${scope.userId}:${provider}`;
-  }
-
-  private toProviderName(provider: LlmProvider): CompletionProviderName {
-    return provider === LlmProvider.OPENAI ? "openai" : "openrouter";
   }
 }

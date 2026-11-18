@@ -1,7 +1,6 @@
 import type { ConfigService } from "@nestjs/config";
-import { LlmProvider } from "@prisma/client";
-import type { PrismaService } from "../infrastructure/prisma/prisma.service.js";
 import type { CompletionProviderRegistry } from "../gateway/completion-provider.registry.js";
+import type { IProviderCredentialsRepository } from "./interfaces/provider-credentials.repository.interface.js";
 import { CredentialEncryptionService } from "./credential-encryption.service.js";
 import { ProviderCredentialsService } from "./provider-credentials.service.js";
 
@@ -13,10 +12,13 @@ describe("ProviderCredentialsService", () => {
   it("validates and encrypts user API keys before upserting them", async () => {
     const now = new Date();
     let persisted: unknown;
-    const upsert = async (args: unknown) => {
+    const upsert = async (args: {
+      encryptedApiKey: string;
+      keyHint: string;
+    }) => {
       persisted = args;
       return {
-        provider: LlmProvider.OPENAI,
+        provider: "openai" as const,
         keyHint: "cret",
         defaultModel: null,
         createdAt: now,
@@ -33,20 +35,16 @@ describe("ProviderCredentialsService", () => {
     };
     const service = new ProviderCredentialsService(
       {
-        providerCredential: {
-          findUnique: async () => null,
-          upsert,
-        },
-      } as unknown as PrismaService,
+        findDefaultModel: async () => null,
+        upsert,
+      } as unknown as IProviderCredentialsRepository,
       encryption,
       { listModels } as unknown as CompletionProviderRegistry,
     );
 
     const result = await service.connect("user-1", "openai", "user-api-secret");
-    const createData = (
-      persisted as
-        { create: { encryptedApiKey: string; keyHint: string } } | undefined
-    )?.create;
+    const createData = persisted as
+      { encryptedApiKey: string; keyHint: string } | undefined;
 
     expect(listedCredential).toEqual({
       provider: "openai",
@@ -71,8 +69,8 @@ describe("ProviderCredentialsService", () => {
     });
     const service = new ProviderCredentialsService(
       {
-        providerCredential: { findUnique },
-      } as unknown as PrismaService,
+        find: findUnique,
+      } as unknown as IProviderCredentialsRepository,
       encryption,
       {} as CompletionProviderRegistry,
     );
@@ -103,7 +101,10 @@ describe("ProviderCredentialsService", () => {
       };
     };
     const service = new ProviderCredentialsService(
-      { providerCredential: { findUnique } } as unknown as PrismaService,
+      {
+        find: findUnique,
+        findMembershipRole: async () => "OWNER",
+      } as unknown as IProviderCredentialsRepository,
       encryption,
       {} as CompletionProviderRegistry,
     );
