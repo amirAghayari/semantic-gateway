@@ -1,4 +1,4 @@
-import type { CompletionProviderName } from "../../gateway/completion-provider.registry.js";
+import type { CompletionProviderName } from "../../gateway/providers/completion-provider.registry.js";
 
 export interface ProviderCredentialSummaryRecord {
   provider: CompletionProviderName;

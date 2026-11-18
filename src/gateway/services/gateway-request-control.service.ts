@@ -14,8 +14,8 @@ import {
 import { ConfigService } from "@nestjs/config";
 import { PinoLogger } from "nestjs-pino";
 import { randomUUID } from "node:crypto";
-import { RedisService } from "../infrastructure/redis/redis.service.js";
-import { GatewayRateLimitException } from "../common/errors/gateway-rate-limit.exception.js";
+import { RedisService } from "../../infrastructure/redis/redis.service.js";
+import { GatewayRateLimitException } from "../../common/errors/gateway-rate-limit.exception.js";
 
 interface LocalCounter {
   count: number;

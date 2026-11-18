@@ -1,8 +1,8 @@
 import { UnauthorizedException } from "@nestjs/common";
 import { jest, describe, it, expect } from "@jest/globals";
 import type { ExecutionContext } from "@nestjs/common";
-import type { PrismaService } from "../infrastructure/prisma/prisma.service.js";
-import type { ApiKeyCacheService } from "../infrastructure/redis/api-key-cache.service.js";
+import type { PrismaService } from "../../infrastructure/prisma/prisma.service.js";
+import type { ApiKeyCacheService } from "../../infrastructure/redis/api-key-cache.service.js";
 import { ApiKeyGuard } from "./api-key.guard.js";
 
 describe("ApiKeyGuard", () => {

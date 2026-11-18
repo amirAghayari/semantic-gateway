@@ -27,7 +27,7 @@ import {
 import {
   parseCompletionProvider,
   type CompletionProviderName,
-} from "../../gateway/completion-provider.registry.js";
+} from "../../gateway/providers/completion-provider.registry.js";
 import { ConnectProviderDto } from "../dtos/connect-provider.dto.js";
 import { SetDefaultModelDto } from "../dtos/set-default-model.dto.js";
 import { ProviderCredentialsService } from "../services/provider-credentials.service.js";

@@ -5,8 +5,8 @@ import {
   UnauthorizedException,
 } from "@nestjs/common";
 import { createHash } from "node:crypto";
-import { PrismaService } from "../infrastructure/prisma/prisma.service.js";
-import { ApiKeyCacheService } from "../infrastructure/redis/api-key-cache.service.js";
+import { PrismaService } from "../../infrastructure/prisma/prisma.service.js";
+import { ApiKeyCacheService } from "../../infrastructure/redis/api-key-cache.service.js";
 
 export type CacheScopeType = "private" | "tenant" | "global";
 

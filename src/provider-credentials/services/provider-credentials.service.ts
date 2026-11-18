@@ -10,12 +10,12 @@ import {
 
 import { CredentialEncryptionService } from "./credential-encryption.service.js";
 import {
-  CompletionProviderName,
+  type CompletionProviderName,
   CompletionProviderRegistry,
-} from "../../gateway/completion-provider.registry.js";
-import { ProviderModel } from "../../gateway/interfaces/llm-provider.interface.js";
+} from "../../gateway/providers/completion-provider.registry.js";
+import type { ProviderModel } from "../../gateway/interfaces/llm-provider.interface.js";
 import {
-  IProviderCredentialsRepository,
+  type IProviderCredentialsRepository,
   PROVIDER_CREDENTIALS_REPOSITORY,
 } from "../interfaces/provider-credentials.repository.interface.js";
 import { LlmProviderException } from "../../gateway/errors/llm-provider.exception.js";

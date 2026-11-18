@@ -1,7 +1,7 @@
 import { Injectable } from "@nestjs/common";
 import { LlmProvider } from "@prisma/client";
 import { PrismaService } from "../../infrastructure/prisma/prisma.service.js";
-import type { CompletionProviderName } from "../../gateway/completion-provider.registry.js";
+import type { CompletionProviderName } from "../../gateway/providers/completion-provider.registry.js";
 import type {
   IProviderCredentialsRepository,
   ProviderCredentialRecord,

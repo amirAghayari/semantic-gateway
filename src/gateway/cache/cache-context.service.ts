@@ -1,10 +1,13 @@
 import { Injectable } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import { createHash } from "node:crypto";
-import type { CacheScopeType, GatewayIdentity } from "../api-key.guard.js";
+import type {
+  CacheScopeType,
+  GatewayIdentity,
+} from "../guards/api-key.guard.js";
 import type { CacheScope } from "../interfaces/gateway.repository.interface.js";
 import { fingerprintCacheContext, type CacheContext } from "./cache-context.js";
-import { getSystemPromptVersion } from "../gateway-models.config.js";
+import { getSystemPromptVersion } from "../config/gateway-models.config.js";
 
 @Injectable()
 export class CacheContextService {

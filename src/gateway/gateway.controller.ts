@@ -10,8 +10,8 @@ import {
   UseGuards,
 } from "@nestjs/common";
 import { GatewayQueryDto } from "./dtos/gateway-query.dto.js";
-import { GatewayService } from "./gateway.service.js";
-import { ApiKeyGuard, type GatewayIdentity } from "./api-key.guard.js";
+import { GatewayService } from "./services/gateway.service.js";
+import { ApiKeyGuard, type GatewayIdentity } from "./guards/api-key.guard.js";
 import {
   ApiBadRequestResponse,
   ApiBody,

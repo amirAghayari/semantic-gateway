@@ -2,9 +2,9 @@ import { BadRequestException, Injectable } from "@nestjs/common";
 import type {
   ICompletionProvider,
   ProviderModel,
-} from "./interfaces/llm-provider.interface.js";
-import { OpenAiLlmProvider } from "./providers/openai-llm.provider.js";
-import { OpenRouterLlmProvider } from "./providers/openrouter-llm.provider.js";
+} from "../interfaces/llm-provider.interface.js";
+import { OpenAiLlmProvider } from "./openai-llm.provider.js";
+import { OpenRouterLlmProvider } from "./openrouter-llm.provider.js";
 
 export type CompletionProviderName = "openai" | "openrouter";
 

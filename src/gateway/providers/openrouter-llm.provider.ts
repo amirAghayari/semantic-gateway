@@ -4,7 +4,7 @@ import { ILLMProvider } from "../interfaces/llm-provider.interface.js";
 import {
   getCompletionSettings,
   getEmbeddingModel,
-} from "../gateway-models.config.js";
+} from "../config/gateway-models.config.js";
 import { LlmProviderException } from "../errors/llm-provider.exception.js";
 import type { ProviderModel } from "../interfaces/llm-provider.interface.js";
 import { tokenLimitOptions } from "./token-limit.js";

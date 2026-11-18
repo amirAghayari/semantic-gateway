@@ -1,6 +1,6 @@
 import { Module } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
-import { CompletionProviderRegistry } from "./completion-provider.registry.js";
+import { CompletionProviderRegistry } from "./providers/completion-provider.registry.js";
 import { LLM_PROVIDER } from "./interfaces/llm-provider.interface.js";
 import { OpenAiLlmProvider } from "./providers/openai-llm.provider.js";
 import { OpenRouterLlmProvider } from "./providers/openrouter-llm.provider.js";

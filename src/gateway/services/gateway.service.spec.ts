@@ -4,30 +4,30 @@ import { GatewayService } from "./gateway.service.js";
 import {
   GATEWAY_REPOSITORY,
   type IGatewayRepository,
-} from "./interfaces/gateway.repository.interface.js";
+} from "../interfaces/gateway.repository.interface.js";
 import { ConfigService } from "@nestjs/config";
 import { PinoLogger } from "nestjs-pino";
 import {
   LLM_PROVIDER,
   type ILLMProvider,
-} from "./interfaces/llm-provider.interface.js";
-import type { GatewayIdentity } from "./api-key.guard.js";
-import { HOT_CACHE } from "./interfaces/hot-cache.interface.js";
-import { CacheContextService } from "./cache/cache-context.service.js";
-import { EmbeddingCacheService } from "./cache/embedding-cache.service.js";
-import { RequestLogService } from "./logging/request-log.service.js";
-import { LlmProviderException } from "./errors/llm-provider.exception.js";
+} from "../interfaces/llm-provider.interface.js";
+import type { GatewayIdentity } from "../guards/api-key.guard.js";
+import { HOT_CACHE } from "../interfaces/hot-cache.interface.js";
+import { CacheContextService } from "../cache/cache-context.service.js";
+import { EmbeddingCacheService } from "../cache/embedding-cache.service.js";
+import { RequestLogService } from "../logging/request-log.service.js";
+import { LlmProviderException } from "../errors/llm-provider.exception.js";
 import {
   BadRequestException,
   GatewayTimeoutException,
   ServiceUnavailableException,
 } from "@nestjs/common";
 import { GatewayRequestControlService } from "./gateway-request-control.service.js";
-import { GatewayMetricsService } from "./metrics/gateway-metrics.service.js";
-import { ModelPricingService } from "./cost/model-pricing.service.js";
-import { REQUEST_LOG_REPOSITORY } from "./interfaces/request-log.repository.interface.js";
-import { CompletionProviderRegistry } from "./completion-provider.registry.js";
-import { ProviderCredentialsService } from "../provider-credentials/provider-credentials.service.js";
+import { GatewayMetricsService } from "../metrics/gateway-metrics.service.js";
+import { ModelPricingService } from "../cost/model-pricing.service.js";
+import { REQUEST_LOG_REPOSITORY } from "../interfaces/request-log.repository.interface.js";
+import { CompletionProviderRegistry } from "../providers/completion-provider.registry.js";
+import { ProviderCredentialsService } from "../../provider-credentials/services/provider-credentials.service.js";
 
 describe("GatewayService", () => {
   let service: GatewayService;

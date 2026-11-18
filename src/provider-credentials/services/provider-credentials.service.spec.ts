@@ -2,8 +2,8 @@ import type { ConfigService } from "@nestjs/config";
 
 import { CredentialEncryptionService } from "./credential-encryption.service.js";
 import { ProviderCredentialsService } from "./provider-credentials.service.js";
-import { CompletionProviderRegistry } from "../../gateway/completion-provider.registry.js";
-import { IProviderCredentialsRepository } from "../interfaces/provider-credentials.repository.interface.js";
+import { CompletionProviderRegistry } from "../../gateway/providers/completion-provider.registry.js";
+import type { IProviderCredentialsRepository } from "../interfaces/provider-credentials.repository.interface.js";
 
 describe("ProviderCredentialsService", () => {
   const encryption = new CredentialEncryptionService({
@@ -86,10 +86,7 @@ describe("ProviderCredentialsService", () => {
   });
 
   it("prefers a workspace credential over the key creator's personal credential", async () => {
-    const findUnique = async (args: {
-      where: { scopeKey_provider: { scopeKey: string } };
-    }) => {
-      const scopeKey = args.where.scopeKey_provider.scopeKey;
+    const findCredential = async (scopeKey: string) => {
       const isTenant = scopeKey.startsWith("tenant:");
       return {
         id: `cred-${scopeKey}`,
@@ -103,7 +100,7 @@ describe("ProviderCredentialsService", () => {
     };
     const service = new ProviderCredentialsService(
       {
-        find: findUnique,
+        find: findCredential,
         findMembershipRole: async () => "OWNER",
       } as unknown as IProviderCredentialsRepository,
       encryption,

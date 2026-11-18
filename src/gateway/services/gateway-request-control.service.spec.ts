@@ -3,7 +3,7 @@ import { ConfigService } from "@nestjs/config";
 import { jest } from "@jest/globals";
 import { PinoLogger } from "nestjs-pino";
 import { GatewayRequestControlService } from "./gateway-request-control.service.js";
-import { RedisService } from "../infrastructure/redis/redis.service.js";
+import { RedisService } from "../../infrastructure/redis/redis.service.js";
 
 type RedisControlMock = Pick<
   RedisService,

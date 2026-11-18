@@ -25,7 +25,7 @@ import {
   CurrentUser,
   type AuthenticatedUser,
 } from "../../auth/decorators/current-user.decorator.js";
-import { parseCompletionProvider } from "../../gateway/completion-provider.registry.js";
+import { parseCompletionProvider } from "../../gateway/providers/completion-provider.registry.js";
 import { ConnectProviderDto } from "../dtos/connect-provider.dto.js";
 import { SetDefaultModelDto } from "../dtos/set-default-model.dto.js";
 import { ProviderCredentialsService } from "../services/provider-credentials.service.js";

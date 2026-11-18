@@ -13,33 +13,36 @@ import { createHash } from "node:crypto";
 import {
   GATEWAY_REPOSITORY,
   type IGatewayRepository,
-} from "./interfaces/gateway.repository.interface.js";
+} from "../interfaces/gateway.repository.interface.js";
 import {
   LLM_PROVIDER,
   type ICompletionProvider,
   type ILLMProvider,
-} from "./interfaces/llm-provider.interface.js";
+} from "../interfaces/llm-provider.interface.js";
 import {
   CompletionProviderRegistry,
   type CompletionProviderName,
   parseCompletionProvider,
-} from "./completion-provider.registry.js";
+} from "../providers/completion-provider.registry.js";
 import {
   EMBEDDING_DIMENSIONS,
   getCompletionSettings,
   getEmbeddingModel,
-} from "./gateway-models.config.js";
-import type { GatewayIdentity } from "./api-key.guard.js";
-import type { CacheContext } from "./cache/cache-context.js";
-import { LlmProviderException } from "./errors/llm-provider.exception.js";
-import { HOT_CACHE, type IHotCache } from "./interfaces/hot-cache.interface.js";
-import { CacheContextService } from "./cache/cache-context.service.js";
-import { EmbeddingCacheService } from "./cache/embedding-cache.service.js";
-import { RequestLogService } from "./logging/request-log.service.js";
+} from "../config/gateway-models.config.js";
+import type { GatewayIdentity } from "../guards/api-key.guard.js";
+import type { CacheContext } from "../cache/cache-context.js";
+import { LlmProviderException } from "../errors/llm-provider.exception.js";
+import {
+  HOT_CACHE,
+  type IHotCache,
+} from "../interfaces/hot-cache.interface.js";
+import { CacheContextService } from "../cache/cache-context.service.js";
+import { EmbeddingCacheService } from "../cache/embedding-cache.service.js";
+import { RequestLogService } from "../logging/request-log.service.js";
 import { GatewayRequestControlService } from "./gateway-request-control.service.js";
-import { GatewayMetricsService } from "./metrics/gateway-metrics.service.js";
-import { ModelPricingService } from "./cost/model-pricing.service.js";
-import { ProviderCredentialsService } from "../provider-credentials/provider-credentials.service.js";
+import { GatewayMetricsService } from "../metrics/gateway-metrics.service.js";
+import { ModelPricingService } from "../cost/model-pricing.service.js";
+import { ProviderCredentialsService } from "../../provider-credentials/services/provider-credentials.service.js";
 
 export interface GatewayResult {
   source: "cache" | "llm";

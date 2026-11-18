@@ -1,5 +1,5 @@
 import { Injectable } from "@nestjs/common";
-import type { GatewayResult } from "../gateway.service.js";
+import type { GatewayResult } from "../services/gateway.service.js";
 
 const DURATION_BUCKETS = [0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, 60];
 
