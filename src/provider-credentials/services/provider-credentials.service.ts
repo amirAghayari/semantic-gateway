@@ -7,17 +7,18 @@ import {
   NotFoundException,
   ServiceUnavailableException,
 } from "@nestjs/common";
-import {
-  CompletionProviderRegistry,
-  type CompletionProviderName,
-} from "../gateway/completion-provider.registry.js";
-import type { ProviderModel } from "../gateway/interfaces/llm-provider.interface.js";
-import { LlmProviderException } from "../gateway/errors/llm-provider.exception.js";
+
 import { CredentialEncryptionService } from "./credential-encryption.service.js";
 import {
+  CompletionProviderName,
+  CompletionProviderRegistry,
+} from "../../gateway/completion-provider.registry.js";
+import { ProviderModel } from "../../gateway/interfaces/llm-provider.interface.js";
+import {
+  IProviderCredentialsRepository,
   PROVIDER_CREDENTIALS_REPOSITORY,
-  type IProviderCredentialsRepository,
-} from "./interfaces/provider-credentials.repository.interface.js";
+} from "../interfaces/provider-credentials.repository.interface.js";
+import { LlmProviderException } from "../../gateway/errors/llm-provider.exception.js";
 
 const MODEL_CACHE_TTL_MS = 5 * 60 * 1000;
 const MODEL_CACHE_MAX_ENTRIES = 200;
@@ -151,9 +152,11 @@ export class ProviderCredentialsService {
   }
 
   /**
-   * Resolve the credential used for a Gateway completion. Workspace-owned
-   * credentials win over the personal credential of the user that created the
-   * API key, so a workspace keeps working after that user leaves.
+   * Resolve the credential used for a Gateway completion. This policy checks
+   * workspace credentials first, then falls back to the API key creator's
+   * personal credential. That fallback uses the creator's provider account and
+   * billing, so operators should configure a workspace credential when they
+   * want workspace usage charged to a workspace-owned provider account.
    */
   async resolveForGateway(
     tenantId: string | null,
@@ -196,6 +199,10 @@ export class ProviderCredentialsService {
     provider: CompletionProviderName,
     apiKey: string,
   ): Promise<ProviderCredentialSummary> {
+    if (!apiKey || !apiKey.trim()) {
+      throw new BadRequestException("API key is required");
+    }
+
     const models = await this.listAvailableModels(provider, apiKey);
     if (models.length === 0) {
       throw new BadRequestException(

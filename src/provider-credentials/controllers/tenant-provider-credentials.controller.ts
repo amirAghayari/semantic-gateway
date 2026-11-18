@@ -18,17 +18,17 @@ import {
   ApiResponse,
   ApiTags,
 } from "@nestjs/swagger";
-import { AuthAccessGuard } from "../auth/guards/auth-access.guard.js";
-import { AuthRateLimitGuard } from "../auth/guards/auth-rate-limit.guard.js";
-import { AuthRateLimit } from "../auth/decorators/auth-rate-limit.decorator.js";
+import { AuthAccessGuard } from "../../auth/guards/auth-access.guard.js";
+import { AuthRateLimitGuard } from "../../auth/guards/auth-rate-limit.guard.js";
+import { AuthRateLimit } from "../../auth/decorators/auth-rate-limit.decorator.js";
 import {
   CurrentUser,
   type AuthenticatedUser,
-} from "../auth/decorators/current-user.decorator.js";
-import { parseCompletionProvider } from "../gateway/completion-provider.registry.js";
-import { ConnectProviderDto } from "./dtos/connect-provider.dto.js";
-import { SetDefaultModelDto } from "./dtos/set-default-model.dto.js";
-import { ProviderCredentialsService } from "./provider-credentials.service.js";
+} from "../../auth/decorators/current-user.decorator.js";
+import { parseCompletionProvider } from "../../gateway/completion-provider.registry.js";
+import { ConnectProviderDto } from "../dtos/connect-provider.dto.js";
+import { SetDefaultModelDto } from "../dtos/set-default-model.dto.js";
+import { ProviderCredentialsService } from "../services/provider-credentials.service.js";
 
 /**
  * Workspace-owned provider credentials. These keep working when the member that

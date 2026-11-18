@@ -17,20 +17,20 @@ import {
   ApiResponse,
   ApiTags,
 } from "@nestjs/swagger";
-import { AuthAccessGuard } from "../auth/guards/auth-access.guard.js";
-import { AuthRateLimitGuard } from "../auth/guards/auth-rate-limit.guard.js";
-import { AuthRateLimit } from "../auth/decorators/auth-rate-limit.decorator.js";
+import { AuthAccessGuard } from "../../auth/guards/auth-access.guard.js";
+import { AuthRateLimitGuard } from "../../auth/guards/auth-rate-limit.guard.js";
+import { AuthRateLimit } from "../../auth/decorators/auth-rate-limit.decorator.js";
 import {
   CurrentUser,
   type AuthenticatedUser,
-} from "../auth/decorators/current-user.decorator.js";
+} from "../../auth/decorators/current-user.decorator.js";
 import {
   parseCompletionProvider,
   type CompletionProviderName,
-} from "../gateway/completion-provider.registry.js";
-import { ConnectProviderDto } from "./dtos/connect-provider.dto.js";
-import { SetDefaultModelDto } from "./dtos/set-default-model.dto.js";
-import { ProviderCredentialsService } from "./provider-credentials.service.js";
+} from "../../gateway/completion-provider.registry.js";
+import { ConnectProviderDto } from "../dtos/connect-provider.dto.js";
+import { SetDefaultModelDto } from "../dtos/set-default-model.dto.js";
+import { ProviderCredentialsService } from "../services/provider-credentials.service.js";
 
 @ApiTags("Provider credentials")
 @ApiBearerAuth()

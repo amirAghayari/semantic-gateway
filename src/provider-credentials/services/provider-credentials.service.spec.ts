@@ -1,8 +1,9 @@
 import type { ConfigService } from "@nestjs/config";
-import type { CompletionProviderRegistry } from "../gateway/completion-provider.registry.js";
-import type { IProviderCredentialsRepository } from "./interfaces/provider-credentials.repository.interface.js";
+
 import { CredentialEncryptionService } from "./credential-encryption.service.js";
 import { ProviderCredentialsService } from "./provider-credentials.service.js";
+import { CompletionProviderRegistry } from "../../gateway/completion-provider.registry.js";
+import { IProviderCredentialsRepository } from "../interfaces/provider-credentials.repository.interface.js";
 
 describe("ProviderCredentialsService", () => {
   const encryption = new CredentialEncryptionService({
