@@ -134,8 +134,8 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
   }
 
   /**
-   * برخلاف set که مقدار کلید موجود را جایگزین می‌کند، این متد با شرط NX فقط
-   * وقتی کلید وجود ندارد آن را می‌سازد؛ شرط و نوشتن به‌صورت اتمیک انجام می‌شوند.
+   * Unlike set, which overwrites an existing key, this method uses the NX
+   * condition to write only when the key does not exist. The operation is atomic.
    */
   async setIfAbsent(
     key: string,
