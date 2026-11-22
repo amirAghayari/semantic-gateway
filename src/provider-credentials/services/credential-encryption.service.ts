@@ -16,6 +16,7 @@ export class CredentialEncryptionService {
     this.key = Buffer.from(rawKey, "hex");
   }
 
+  // Encrypts provider credentials using AES-256-GCM to ensure data confidentiality and integrity.
   encrypt(plaintext: string, associatedData: string): string {
     const iv = randomBytes(12);
     const cipher = createCipheriv("aes-256-gcm", this.key, iv);
@@ -32,6 +33,7 @@ export class CredentialEncryptionService {
     ].join(":");
   }
 
+  // Decrypts stored credentials and verifies their authenticity using the authentication tag and associated data (AAD).
   decrypt(value: string, associatedData: string): string {
     const [version, encodedIv, encodedTag, encodedCiphertext, extra] =
       value.split(":");
