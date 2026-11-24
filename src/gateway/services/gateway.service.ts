@@ -238,10 +238,10 @@ export class GatewayService {
     return this.requestControl.execute<GatewayResult>(
       identity.apiKeyId,
       `gw:singleflight:${hotCacheKey}`,
+      // Check the hot cache for a cached response
       () => this.readHotCache(hotCacheKey),
+      // Map the cached response to a GatewayResult if found
       async (response) => {
-        // The request-control layer supplies the cached text; this callback
-        // adds Gateway metadata and records the hit without blocking the response.
         const latencyMs = this.elapsedMs(startedAt);
         this.logger.info({ latencyMs }, "Redis hot cache hit");
         void this.persistBestEffort("hot cache hit log", [
@@ -274,9 +274,7 @@ export class GatewayService {
         let stage = "cache_lookup";
 
         try {
-          // Exact repeats are resolved from the prompt-hash index before any
-          // embedding is generated, so the common retry path costs one indexed
-          // lookup instead of an embedding call plus a vector scan.
+          // Check the semantic cache first; if a hit is found, return it immediately without calling the embedding or completion providers.
           const exact = await this.gatewayRepository.findExactCache(
             promptHash,
             cacheContext,
@@ -293,6 +291,7 @@ export class GatewayService {
           }
 
           stage = "embedding_provider";
+          // Generate the embedding vector for the prompt, using a short-lived Redis cache to avoid repeated calls for the same prompt.
           const embedding = await this.embeddingCache.getOrGenerate(
             this.embeddingModel,
             promptHash,
@@ -307,6 +306,7 @@ export class GatewayService {
           }
 
           stage = "cache_lookup";
+          //         Check the semantic cache again using the generated embedding vector, in case another request has already stored a similar response while this request was generating the embedding.
           const cached = await this.gatewayRepository.findSimilarCache(
             embedding,
             this.similarityThreshold,
@@ -324,6 +324,7 @@ export class GatewayService {
           }
 
           stage = "completion_provider";
+          // No cache hit was found; call the completion provider to generate a new response, then store it in the semantic cache and return it.
           return await this.handleCacheMiss({
             prompt: normalizedPrompt,
             persistedPrompt,
@@ -407,12 +408,11 @@ export class GatewayService {
   }
 
   private normalizeForEmbedding(prompt: string): string {
-    // Embedding providers flatten line breaks before sending the text upstream.
-    // Normalise once here so the prompt hash, the cached vector and the actual
-    // provider input always describe the same string.
+    // Normalize line endings to Unix style and replace newlines with spaces to avoid embedding drift due to formatting differences.
     return prompt.replace(/\r\n?/g, "\n").replace(/\n/g, " ");
   }
 
+  // Handle a cache hit by returning the cached response and updating metrics.
   private async handleCacheHit(input: {
     cached: { id: string; response: string; similarity: number };
     promptHash: string;
@@ -475,6 +475,7 @@ export class GatewayService {
     };
   }
 
+  // Handle a cache miss by calling the completion provider, recording metrics, and storing the result in the semantic cache and hot cache if appropriate.
   private async handleCacheMiss(input: {
     prompt: string;
     persistedPrompt: string | null;
@@ -600,6 +601,7 @@ export class GatewayService {
     };
   }
 
+  // Classify the error for metrics and logging, preserving the original error for debugging. The classification is used to determine the HTTP status code and error category for reporting.
   private classifyFailure(
     error: unknown,
     stage: string,
@@ -648,6 +650,7 @@ export class GatewayService {
     };
   }
 
+  // Convert internal errors to public-facing HTTP exceptions without leaking provider text or stack traces. The original error is logged for debugging.
   private toPublicException(error: unknown): unknown {
     if (error instanceof HttpException) return error;
     if (error instanceof LlmProviderException) {
@@ -674,6 +677,7 @@ export class GatewayService {
     return error;
   }
 
+  // Run a set of independent side effects and log any failures without throwing.
   private async persistBestEffort(
     operation: string,
     tasks: Array<[name: string, task: () => Promise<unknown>]>,
