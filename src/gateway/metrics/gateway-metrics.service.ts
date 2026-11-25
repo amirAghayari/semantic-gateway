@@ -1,6 +1,7 @@
 import { Injectable } from "@nestjs/common";
 import type { GatewayResult } from "../services/gateway.service.js";
 
+// histogram buckets for request duration in seconds
 const DURATION_BUCKETS = [0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, 60];
 
 @Injectable()
@@ -27,6 +28,11 @@ export class GatewayMetricsService {
     this.promptTokens += this.nonNegativeInteger(promptTokens);
     this.completionTokens += this.nonNegativeInteger(completionTokens);
   }
+
+  /**
+   * Renders Prometheus' text exposition format. Each metric family declares a
+   * human-readable HELP description and its TYPE before its samples.
+   */
 
   renderPrometheusMetrics(): string {
     const lines = [
