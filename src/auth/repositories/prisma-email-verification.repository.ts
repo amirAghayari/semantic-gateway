@@ -52,6 +52,7 @@ export class PrismaEmailVerificationRepository implements IEmailVerificationRepo
         Array<{ id: string }>
       >`SELECT id FROM users WHERE id = ${userId} AND email_verified_at IS NULL FOR UPDATE`;
       if (!locked.length) return false;
+      // Prevents sending multiple reset token requests within the cooldown period.
       const recent = await tx.emailVerificationToken.findFirst({
         where: {
           userId,

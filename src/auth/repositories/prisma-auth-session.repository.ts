@@ -13,6 +13,8 @@ const ROTATION_GRACE_MS = 15_000;
 @Injectable()
 export class PrismaAuthSessionRepository implements IAuthSessionRepository {
   constructor(private readonly prisma: PrismaService) {}
+
+  // find session by hash
   find(hash: string) {
     return this.prisma.authSession.findUnique({
       where: { refreshTokenHash: hash },
@@ -26,6 +28,8 @@ export class PrismaAuthSessionRepository implements IAuthSessionRepository {
       },
     });
   }
+
+  // Replaces the current refresh token with a new one (Token Rotation).
   rotate(input: {
     id: string;
     userId: string;
@@ -109,6 +113,7 @@ export class PrismaAuthSessionRepository implements IAuthSessionRepository {
     });
   }
 
+  // Enforces the maximum number of active sessions per user by revoking older sessions.
   async enforceLimit(
     userId: string,
     maxActiveSessions: number,

@@ -17,6 +17,7 @@ export class PrismaPasswordResetRepository implements IPasswordResetRepository {
         Array<{ id: string }>
       >`SELECT id FROM users WHERE id = ${userId} AND email_verified_at IS NOT NULL FOR UPDATE`;
       if (!locked.length) return false;
+      // Prevents sending multiple password reset requests within the cooldown period.
       const recent = await tx.passwordResetToken.findFirst({
         where: {
           userId,
