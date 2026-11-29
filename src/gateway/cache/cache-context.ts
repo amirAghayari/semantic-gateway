@@ -24,6 +24,7 @@ function canonicalize(value: unknown): unknown {
   return value;
 }
 
+// this function generates a unique fingerprint for a given cache context by creating a SHA-256 hash of the canonicalized JSON representation of the context. This ensures that different contexts produce different hashes, which can be used for efficient cache lookups.
 export function fingerprintCacheContext(context: CacheContext): string {
   const cacheContext = {
     scope: context.scope,

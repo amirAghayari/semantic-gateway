@@ -54,6 +54,7 @@ model TenantMembership {
   user      User           @relation(fields: [userId], references: [id], onDelete: Cascade)
   tenant    Tenant         @relation(fields: [tenantId], references: [id], onDelete: Cascade)
 
+// The @@id attribute defines a composite primary key for the TenantMembership model, consisting of the userId and tenantId fields. This ensures that each combination of user and tenant is unique in the database.
   @@id([userId, tenantId])
   @@index([tenantId, role])
   @@map("tenant_memberships")
@@ -90,6 +91,7 @@ model PasswordResetToken {
 model AuthSession {
   id               String    @id @default(uuid())
   userId           String    @map("user_id")
+  // tokenFamilyId is used to group multiple refresh tokens that belong to the same session or device. This allows for better management of refresh tokens, such as revoking all tokens in a family when one is compromised.
   tokenFamilyId    String    @map("token_family_id")
   refreshTokenHash String    @unique @map("refresh_token_hash")
   expiresAt        DateTime  @map("expires_at")
@@ -157,7 +159,9 @@ model ProviderCredential {
   tenant            Tenant?    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   user              User?      @relation(fields: [userId], references: [id], onDelete: SetNull)
 
+// Ensures each scope has only one credential per provider.
   @@unique([scopeKey, provider])
+
   @@index([tenantId])
   @@index([userId])
   @@map("provider_credentials")
@@ -174,6 +178,7 @@ model SemanticCache {
   promptHash String? @map("prompt_hash") // SHA-256 of the normalized prompt; safe to store when prompts are disabled
   response String @db.Text // The cached response for the prompt
 
+// Stores a 1536-dimensional embedding using PostgreSQL's pgvector extension.
   embedding Unsupported("vector(1536)")
 
   embeddingModel String @default("text-embedding-3-small") @map("embedding_model") // Model that produced the stored vector

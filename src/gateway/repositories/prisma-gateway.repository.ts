@@ -9,6 +9,7 @@ export class PrismaGatewayRepository implements IGatewayRepository {
 
   async findExactCache(
     promptHash: string,
+    // utilize Parameters utility type to extract the type of the second parameter (context) from the findExactCache method in IGatewayRepository
     context: Parameters<IGatewayRepository["findExactCache"]>[1],
   ) {
     const contextHash = fingerprintCacheContext(context);
@@ -87,6 +88,7 @@ export class PrismaGatewayRepository implements IGatewayRepository {
   }) {
     const vectorString = this.toVectorString(data.embedding);
     const contextHash = fingerprintCacheContext(data.context);
+    // serialize generationParameters to JSON string for storage in the database
     const generationParameters = JSON.stringify(
       data.context.generationParameters,
     );
@@ -95,6 +97,7 @@ export class PrismaGatewayRepository implements IGatewayRepository {
       INSERT INTO semantic_cache (id, prompt, prompt_hash, response, embedding, embedding_model, cache_scope, api_key_id, tenant_id, cache_context_hash, completion_model, system_prompt_version, generation_parameters, hit_count, created_at, updated_at)
       VALUES (gen_random_uuid(), ${data.prompt}, ${data.promptHash}, ${data.response}, ${vectorString}::vector, ${data.context.embeddingModel}, ${data.context.scope.type}, ${data.context.scope.apiKeyId}, ${data.context.scope.tenantId}, ${contextHash}, ${data.context.completionModel}, ${data.context.systemPromptVersion}, ${generationParameters}::jsonb, 1, NOW(), NOW());
     `;
+    // Note: jsonb is used to store the generationParameters as a JSON object in the database, allowing for efficient querying and retrieval of these parameters later on.
   }
 
   async incrementHitCount(id: string) {

@@ -91,6 +91,7 @@ export class PrismaApiKeyManagementRepository implements IApiKeyManagementReposi
             select: API_KEY_FIELDS,
           });
         },
+        // isolationLevel "Serializable" is used to prevent race conditions when counting and creating API keys
         { isolationLevel: "Serializable" },
       ),
     );
@@ -124,6 +125,7 @@ export class PrismaApiKeyManagementRepository implements IApiKeyManagementReposi
     return record?.keyHash ?? null;
   }
 
+  // This method retries the provided operation in case of a serialization failure (Prisma error code P2034).
   private async retrySerializationFailure<T>(
     operation: () => Promise<T>,
   ): Promise<T> {
@@ -145,6 +147,7 @@ export class PrismaApiKeyManagementRepository implements IApiKeyManagementReposi
     throw lastError;
   }
 
+  // This method checks if the provided error is a serialization failure (Prisma error code P2034).
   private isSerializationFailure(error: unknown): boolean {
     return (
       typeof error === "object" &&

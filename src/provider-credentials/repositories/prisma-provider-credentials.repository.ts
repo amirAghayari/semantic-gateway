@@ -73,6 +73,7 @@ export class PrismaProviderCredentialsRepository implements IProviderCredentials
     return row?.defaultModel ?? null;
   }
 
+  // The upsert method either creates a new provider credential or updates an existing one based on the provided scopeKey and provider. It returns a summary of the credential after the operation.
   async upsert(data: {
     scopeKey: string;
     tenantId: string | null;
