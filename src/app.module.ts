@@ -14,6 +14,14 @@ import { AuthModule } from "./auth/auth.module.js";
 import { ApiKeysModule } from "./api-keys/api-keys.module.js";
 import { ProviderCredentialsModule } from "./provider-credentials/provider-credentials.module.js";
 import { validateEnvironment } from "./config/env.validation.js";
+import {
+  DatabaseReadinessRepository,
+  PrismaDatabaseReadinessRepository,
+} from "./infrastructure/prisma/database-readiness.repository.js";
+import {
+  DataRetentionRepository,
+  PrismaDataRetentionRepository,
+} from "./infrastructure/prisma/data-retention.repository.js";
 
 @Module({
   imports: [
@@ -31,6 +39,14 @@ import { validateEnvironment } from "./config/env.validation.js";
   ],
   controllers: [AppController],
   providers: [
+    {
+      provide: DatabaseReadinessRepository,
+      useClass: PrismaDatabaseReadinessRepository,
+    },
+    {
+      provide: DataRetentionRepository,
+      useClass: PrismaDataRetentionRepository,
+    },
     { provide: APP_INTERCEPTOR, useClass: ApiResponseInterceptor },
     { provide: APP_FILTER, useClass: ApiExceptionFilter },
     DataRetentionService,

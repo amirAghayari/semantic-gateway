@@ -1,7 +1,7 @@
 import { Injectable, OnModuleDestroy, OnModuleInit } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import { PinoLogger } from "nestjs-pino";
-import { PrismaService } from "./prisma.service.js";
+import { DataRetentionRepository } from "./data-retention.repository.js";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -13,7 +13,7 @@ export class DataRetentionService implements OnModuleInit, OnModuleDestroy {
   private readonly requestLogRetentionDays: number;
 
   constructor(
-    private readonly prisma: PrismaService,
+    private readonly repository: DataRetentionRepository,
     config: ConfigService,
     private readonly logger: PinoLogger,
   ) {
@@ -60,55 +60,12 @@ export class DataRetentionService implements OnModuleInit, OnModuleDestroy {
     const logCutoff = new Date(now - this.requestLogRetentionDays * DAY_MS);
 
     try {
-      const summary = await this.prisma.$transaction(
-        async (tx) => {
-          // Only one application instance should run cleanup at a time.
-          const [lock] = await tx.$queryRaw<Array<{ locked: boolean }>>`
-            SELECT pg_try_advisory_xact_lock(
-              hashtext(current_database()),
-              424242
-            ) AS locked
-          `;
-          if (!lock?.locked) return null;
-
-          const caches = await tx.semanticCache.deleteMany({
-            where: { createdAt: { lt: cacheCutoff } },
-          });
-          const cachePrompts = await tx.semanticCache.updateMany({
-            where: { createdAt: { lt: promptCutoff }, prompt: { not: null } },
-            data: { prompt: null },
-          });
-          const logPrompts = await tx.requestLog.updateMany({
-            where: { createdAt: { lt: promptCutoff }, prompt: { not: null } },
-            data: { prompt: null },
-          });
-          const logs = await tx.requestLog.deleteMany({
-            where: { createdAt: { lt: logCutoff } },
-          });
-          const expiredVerificationTokens =
-            await tx.emailVerificationToken.deleteMany({
-              where: { expiresAt: { lt: new Date(now) } },
-            });
-          const expiredPasswordResetTokens =
-            await tx.passwordResetToken.deleteMany({
-              where: { expiresAt: { lt: new Date(now) } },
-            });
-          const expiredAuthSessions = await tx.authSession.deleteMany({
-            where: { expiresAt: { lt: new Date(now) } },
-          });
-
-          return {
-            caches: caches.count,
-            cachePrompts: cachePrompts.count,
-            logPrompts: logPrompts.count,
-            logs: logs.count,
-            expiredVerificationTokens: expiredVerificationTokens.count,
-            expiredPasswordResetTokens: expiredPasswordResetTokens.count,
-            expiredAuthSessions: expiredAuthSessions.count,
-          };
-        },
-        { timeout: 60_000, maxWait: 10_000 },
-      );
+      const summary = await this.repository.purge({
+        cache: cacheCutoff,
+        prompt: promptCutoff,
+        log: logCutoff,
+        now: new Date(now),
+      });
 
       if (!summary) {
         this.logger.debug(

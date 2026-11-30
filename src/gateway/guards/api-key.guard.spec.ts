@@ -1,7 +1,7 @@
 import { UnauthorizedException } from "@nestjs/common";
 import { jest, describe, it, expect } from "@jest/globals";
 import type { ExecutionContext } from "@nestjs/common";
-import type { PrismaService } from "../../infrastructure/prisma/prisma.service.js";
+import type { IApiKeyAuthRepository } from "../interfaces/api-key-auth.repository.interface.js";
 import type { ApiKeyCacheService } from "../../infrastructure/redis/api-key-cache.service.js";
 import { ApiKeyGuard } from "./api-key.guard.js";
 
@@ -33,11 +33,11 @@ describe("ApiKeyGuard", () => {
       revokedAt: null,
     };
     const findUnique = jest
-      .fn<PrismaService["apiKey"]["findUnique"]>()
+      .fn<IApiKeyAuthRepository["findByHash"]>()
       .mockResolvedValue(apiKey as never);
     const update = jest
-      .fn<PrismaService["apiKey"]["update"]>()
-      .mockResolvedValue({ id: "key-id" } as never);
+      .fn<IApiKeyAuthRepository["touchLastUsed"]>()
+      .mockResolvedValue(undefined);
     const cache = {
       get: jest
         .fn<ApiKeyCacheService["get"]>()
@@ -48,7 +48,10 @@ describe("ApiKeyGuard", () => {
         .mockResolvedValue(undefined),
     };
     const guard = new ApiKeyGuard(
-      { apiKey: { findUnique, update } } as unknown as PrismaService,
+      {
+        findByHash: findUnique,
+        touchLastUsed: update,
+      } as unknown as IApiKeyAuthRepository,
       cache as unknown as ApiKeyCacheService,
     );
     const { context, request } = createContext(
@@ -89,11 +92,11 @@ describe("ApiKeyGuard", () => {
       ...overrides,
     };
     const findUnique = jest
-      .fn<PrismaService["apiKey"]["findUnique"]>()
+      .fn<IApiKeyAuthRepository["findByHash"]>()
       .mockResolvedValue(apiKey as never);
     const update = jest
-      .fn<PrismaService["apiKey"]["update"]>()
-      .mockResolvedValue({ id: "key-id" } as never);
+      .fn<IApiKeyAuthRepository["touchLastUsed"]>()
+      .mockResolvedValue(undefined);
     const cache = {
       get: jest
         .fn<ApiKeyCacheService["get"]>()
@@ -104,7 +107,10 @@ describe("ApiKeyGuard", () => {
         .mockResolvedValue(undefined),
     };
     const guard = new ApiKeyGuard(
-      { apiKey: { findUnique, update } } as unknown as PrismaService,
+      {
+        findByHash: findUnique,
+        touchLastUsed: update,
+      } as unknown as IApiKeyAuthRepository,
       cache as unknown as ApiKeyCacheService,
     );
     const { context } = createContext(
@@ -117,10 +123,10 @@ describe("ApiKeyGuard", () => {
   });
 
   it("uses cached key metadata without querying the database", async () => {
-    const findUnique = jest.fn<PrismaService["apiKey"]["findUnique"]>();
+    const findUnique = jest.fn<IApiKeyAuthRepository["findByHash"]>();
     const update = jest
-      .fn<PrismaService["apiKey"]["update"]>()
-      .mockResolvedValue({ id: "key-id" } as never);
+      .fn<IApiKeyAuthRepository["touchLastUsed"]>()
+      .mockResolvedValue(undefined);
     const cache = {
       get: jest.fn<ApiKeyCacheService["get"]>().mockResolvedValue({
         status: "hit",
@@ -138,7 +144,10 @@ describe("ApiKeyGuard", () => {
         .mockResolvedValue(undefined),
     };
     const guard = new ApiKeyGuard(
-      { apiKey: { findUnique, update } } as unknown as PrismaService,
+      {
+        findByHash: findUnique,
+        touchLastUsed: update,
+      } as unknown as IApiKeyAuthRepository,
       cache as unknown as ApiKeyCacheService,
     );
     const { context, request } = createContext(
@@ -156,8 +165,8 @@ describe("ApiKeyGuard", () => {
   });
 
   it("rejects a cached tenant-scoped key without a tenant id", async () => {
-    const findUnique = jest.fn<PrismaService["apiKey"]["findUnique"]>();
-    const update = jest.fn<PrismaService["apiKey"]["update"]>();
+    const findUnique = jest.fn<IApiKeyAuthRepository["findByHash"]>();
+    const update = jest.fn<IApiKeyAuthRepository["touchLastUsed"]>();
     const invalidate = jest
       .fn<ApiKeyCacheService["invalidate"]>()
       .mockResolvedValue(undefined);
@@ -176,7 +185,10 @@ describe("ApiKeyGuard", () => {
       invalidate,
     };
     const guard = new ApiKeyGuard(
-      { apiKey: { findUnique, update } } as unknown as PrismaService,
+      {
+        findByHash: findUnique,
+        touchLastUsed: update,
+      } as unknown as IApiKeyAuthRepository,
       cache as unknown as ApiKeyCacheService,
     );
     const { context } = createContext(
@@ -190,7 +202,7 @@ describe("ApiKeyGuard", () => {
   });
 
   it("rejects revoked keys from the cache without querying the database", async () => {
-    const findUnique = jest.fn<PrismaService["apiKey"]["findUnique"]>();
+    const findUnique = jest.fn<IApiKeyAuthRepository["findByHash"]>();
     const cache = {
       get: jest
         .fn<ApiKeyCacheService["get"]>()
@@ -201,7 +213,10 @@ describe("ApiKeyGuard", () => {
         .mockResolvedValue(undefined),
     };
     const guard = new ApiKeyGuard(
-      { apiKey: { findUnique } } as unknown as PrismaService,
+      {
+        findByHash: findUnique,
+        touchLastUsed: jest.fn(),
+      } as unknown as IApiKeyAuthRepository,
       cache as unknown as ApiKeyCacheService,
     );
     const { context } = createContext(

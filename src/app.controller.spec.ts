@@ -3,17 +3,13 @@ import { ConfigService } from "@nestjs/config";
 import { jest } from "@jest/globals";
 import { PinoLogger } from "nestjs-pino";
 import { AppController } from "./app.controller.js";
-import { PrismaService } from "./infrastructure/prisma/prisma.service.js";
+import { DatabaseReadinessRepository } from "./infrastructure/prisma/database-readiness.repository.js";
 import { RedisService } from "./infrastructure/redis/redis.service.js";
 
 describe("AppController", () => {
   const createController = (nodeEnv = "development") => {
-    const queryRaw = jest
-      .fn<() => Promise<unknown>>()
-      .mockResolvedValue([{ "?column?": 1 }]);
-    const prisma = {
-      $queryRaw: queryRaw,
-    } as unknown as PrismaService;
+    const check = jest.fn<() => Promise<void>>().mockResolvedValue(undefined);
+    const database = { check } as DatabaseReadinessRepository;
     const redis = {
       ping: jest.fn<() => Promise<void>>().mockResolvedValue(undefined),
     } as unknown as RedisService;
@@ -25,11 +21,10 @@ describe("AppController", () => {
       error: jest.fn(),
     } as unknown as PinoLogger;
     return {
-      controller: new AppController(prisma, redis, config, logger),
-      prisma,
+      controller: new AppController(database, redis, config, logger),
       redis,
       logger,
-      queryRaw,
+      queryRaw: check,
     };
   };
 

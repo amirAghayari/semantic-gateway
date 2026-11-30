@@ -1,12 +1,14 @@
 import {
   CanActivate,
   ExecutionContext,
+  Inject,
   Injectable,
   UnauthorizedException,
 } from "@nestjs/common";
 import { createHash } from "node:crypto";
-import { PrismaService } from "../../infrastructure/prisma/prisma.service.js";
 import { ApiKeyCacheService } from "../../infrastructure/redis/api-key-cache.service.js";
+import { API_KEY_AUTH_REPOSITORY } from "../interfaces/api-key-auth.repository.interface.js";
+import type { IApiKeyAuthRepository } from "../interfaces/api-key-auth.repository.interface.js";
 
 export type CacheScopeType = "private" | "tenant" | "global";
 
@@ -33,7 +35,8 @@ export class ApiKeyGuard implements CanActivate {
   private readonly lastTouchedAt = new Map<string, number>();
 
   constructor(
-    private readonly prisma: PrismaService,
+    @Inject(API_KEY_AUTH_REPOSITORY)
+    private readonly apiKeys: IApiKeyAuthRepository,
     private readonly apiKeyCache: ApiKeyCacheService,
   ) {}
 
@@ -75,18 +78,7 @@ export class ApiKeyGuard implements CanActivate {
       return true;
     }
 
-    const apiKey = await this.prisma.apiKey.findUnique({
-      where: { keyHash },
-      select: {
-        id: true,
-        createdByUserId: true,
-        isActive: true,
-        tenantId: true,
-        cacheScope: true,
-        expiresAt: true,
-        revokedAt: true,
-      },
-    });
+    const apiKey = await this.apiKeys.findByHash(keyHash);
 
     if (!apiKey) {
       // Do not cache misses for unknown hashes: arbitrary keys must not be able
@@ -145,13 +137,7 @@ export class ApiKeyGuard implements CanActivate {
       }
     }
 
-    void this.prisma.apiKey
-      .update({
-        where: { id: apiKeyId },
-        data: { lastUsedAt: new Date() },
-        select: { id: true },
-      })
-      .catch(() => undefined);
+    void this.apiKeys.touchLastUsed(apiKeyId).catch(() => undefined);
   }
 
   private isValidIdentity(identity: {

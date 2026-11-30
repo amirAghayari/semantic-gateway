@@ -5,6 +5,7 @@ import {
   Inject,
   Injectable,
   NotFoundException,
+  ServiceUnavailableException,
 } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import { MembershipRole } from "@prisma/client";
@@ -30,6 +31,7 @@ export class ApiKeyManagementService {
   private readonly creationWindowSeconds: number;
   private readonly defaultCacheScope: "private" | "tenant" | "global";
   private readonly allowGlobalCacheScope: boolean;
+  private readonly isProduction: boolean;
 
   constructor(
     @Inject(API_KEY_MANAGEMENT_REPOSITORY)
@@ -38,6 +40,7 @@ export class ApiKeyManagementService {
     private readonly apiKeyCache: ApiKeyCacheService,
     config: ConfigService,
   ) {
+    this.isProduction = config.get<string>("NODE_ENV", "development") === "production";
     const cacheScope = config.get<string>("CACHE_SCOPE", "private");
     this.defaultCacheScope =
       cacheScope === "tenant" || cacheScope === "global"
@@ -199,9 +202,15 @@ export class ApiKeyManagementService {
     } catch (error) {
       if (
         error instanceof HttpException &&
-        error.getStatus() === HttpStatus.TOO_MANY_REQUESTS
+        (error.getStatus() === HttpStatus.TOO_MANY_REQUESTS ||
+          error.getStatus() === HttpStatus.SERVICE_UNAVAILABLE)
       ) {
         throw error;
+      }
+      if (this.isProduction) {
+        throw new ServiceUnavailableException(
+          "API key creation is temporarily unavailable.",
+        );
       }
       this.consumeLocalQuota(key);
     }

@@ -22,6 +22,8 @@ import { PrismaRequestLogRepository } from "./repositories/prisma-request-log.re
 import { REQUEST_LOG_REPOSITORY } from "./interfaces/request-log.repository.interface.js";
 import { GatewayProvidersModule } from "./gateway-providers.module.js";
 import { ProviderCredentialsModule } from "../provider-credentials/provider-credentials.module.js";
+import { API_KEY_AUTH_REPOSITORY } from "./interfaces/api-key-auth.repository.interface.js";
+import { PrismaApiKeyAuthRepository } from "./repositories/prisma-api-key-auth.repository.js";
 
 @Module({
   imports: [
@@ -45,6 +47,7 @@ import { ProviderCredentialsModule } from "../provider-credentials/provider-cred
     HotCacheService,
     { provide: HOT_CACHE, useExisting: HotCacheService },
     ApiKeyGuard,
+    { provide: API_KEY_AUTH_REPOSITORY, useClass: PrismaApiKeyAuthRepository },
     {
       provide: GATEWAY_REPOSITORY,
       useClass: PrismaGatewayRepository,

@@ -1,13 +1,13 @@
 import { Controller, Get, ServiceUnavailableException } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import { PinoLogger } from "nestjs-pino";
-import { PrismaService } from "./infrastructure/prisma/prisma.service.js";
+import { DatabaseReadinessRepository } from "./infrastructure/prisma/database-readiness.repository.js";
 import { RedisService } from "./infrastructure/redis/redis.service.js";
 
 @Controller()
 export class AppController {
   constructor(
-    private readonly prisma: PrismaService,
+    private readonly database: DatabaseReadinessRepository,
     private readonly redis: RedisService,
     private readonly config: ConfigService,
     private readonly logger: PinoLogger,
@@ -28,7 +28,7 @@ export class AppController {
   @Get("health/ready")
   async ready() {
     try {
-      await this.prisma.$queryRaw`SELECT 1`;
+      await this.database.check();
       if (this.config.get<string>("NODE_ENV") === "production") {
         await this.redis.ping();
       }
