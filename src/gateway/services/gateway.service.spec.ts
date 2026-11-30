@@ -211,7 +211,11 @@ describe("GatewayService", () => {
       cacheScope: "private",
     } satisfies GatewayIdentity);
 
-    expect(result).toMatchObject({ source: "cache", cacheType: "hot", response: "Hot cached response" });
+    expect(result).toMatchObject({
+      source: "cache",
+      cacheType: "hot",
+      response: "Hot cached response",
+    });
     expect(mockGatewayRepository.findExactCache).not.toHaveBeenCalled();
     expect(mockLlmProvider.generateEmbedding).not.toHaveBeenCalled();
     expect(mockLlmProvider.chatCompletion).not.toHaveBeenCalled();

@@ -7,7 +7,10 @@ import {
   type CompletionProviderName,
   parseCompletionProvider,
 } from "../providers/completion-provider.registry.js";
-import type { ICompletionProvider, ILLMProvider } from "../interfaces/llm-provider.interface.js";
+import type {
+  ICompletionProvider,
+  ILLMProvider,
+} from "../interfaces/llm-provider.interface.js";
 import { ProviderCredentialsService } from "../../provider-credentials/services/provider-credentials.service.js";
 
 export interface PreparedGatewayRequest {
@@ -38,7 +41,8 @@ export class GatewayRequestPreparationService {
     generationParameters: CacheContext["generationParameters"];
     embeddingInput: string;
   }): Promise<PreparedGatewayRequest> {
-    const completionProviderName = input.selection.provider ??
+    const completionProviderName =
+      input.selection.provider ??
       parseCompletionProvider(input.defaultProvider.providerName);
     const completionProvider = this.providers.get(completionProviderName);
     const userCredential = input.selection.provider
@@ -71,7 +75,10 @@ export class GatewayRequestPreparationService {
       completionApiKey: userCredential?.apiKey,
       completionModel,
       cacheContext,
-      hotCacheKey: this.cacheContextService.hotKey(cacheContext, input.embeddingInput),
+      hotCacheKey: this.cacheContextService.hotKey(
+        cacheContext,
+        input.embeddingInput,
+      ),
     };
   }
 }

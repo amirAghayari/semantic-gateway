@@ -36,7 +36,10 @@ export class EmbeddingCacheService {
     try {
       cached = await this.redis.get(key);
     } catch (error) {
-      this.logger.warn({ err: error, operation: "read", capability: "embedding-cache" }, "Redis embedding-cache read failed; generating embedding");
+      this.logger.warn(
+        { err: error, operation: "read", capability: "embedding-cache" },
+        "Redis embedding-cache read failed; generating embedding",
+      );
     }
     if (cached) {
       try {
@@ -51,7 +54,10 @@ export class EmbeddingCacheService {
           return embedding;
         }
       } catch (error) {
-        this.logger.warn({ err: error, operation: "decode", capability: "embedding-cache" }, "Invalid embedding-cache entry; generating embedding");
+        this.logger.warn(
+          { err: error, operation: "decode", capability: "embedding-cache" },
+          "Invalid embedding-cache entry; generating embedding",
+        );
       }
     }
 
@@ -60,7 +66,10 @@ export class EmbeddingCacheService {
       try {
         await this.redis.set(key, JSON.stringify(embedding), this.ttlSeconds);
       } catch (error) {
-        this.logger.warn({ err: error, operation: "write", capability: "embedding-cache" }, "Redis embedding-cache write failed; keeping generated embedding");
+        this.logger.warn(
+          { err: error, operation: "write", capability: "embedding-cache" },
+          "Redis embedding-cache write failed; keeping generated embedding",
+        );
       }
     }
     return embedding;

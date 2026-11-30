@@ -18,7 +18,12 @@ export class GatewaySideEffectsService {
       await this.requestLogService.write(data);
     } catch (error) {
       this.logger.error(
-        { err: error, operation, apiKeyId: data.apiKeyId, promptHash: data.promptHash },
+        {
+          err: error,
+          operation,
+          apiKeyId: data.apiKeyId,
+          promptHash: data.promptHash,
+        },
         "Request log persistence failed; returning gateway response",
       );
     }

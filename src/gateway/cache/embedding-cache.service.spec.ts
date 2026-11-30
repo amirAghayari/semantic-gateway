@@ -54,8 +54,12 @@ describe("EmbeddingCacheService", () => {
     const { service, redis } = createService();
     redis.get.mockRejectedValue(new Error("offline"));
     redis.set.mockRejectedValue(new Error("offline"));
-    const generate = jest.fn<() => Promise<number[]>>().mockResolvedValue([0.4, 0.5]);
-    await expect(service.getOrGenerate("model", "hash", 2, generate)).resolves.toEqual([0.4, 0.5]);
+    const generate = jest
+      .fn<() => Promise<number[]>>()
+      .mockResolvedValue([0.4, 0.5]);
+    await expect(
+      service.getOrGenerate("model", "hash", 2, generate),
+    ).resolves.toEqual([0.4, 0.5]);
     expect(generate).toHaveBeenCalledTimes(1);
   });
 });

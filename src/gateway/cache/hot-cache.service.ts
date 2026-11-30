@@ -5,7 +5,10 @@ import type { IHotCache } from "../interfaces/hot-cache.interface.js";
 
 @Injectable()
 export class HotCacheService implements IHotCache {
-  constructor(private readonly redis: RedisService, private readonly logger: PinoLogger) {
+  constructor(
+    private readonly redis: RedisService,
+    private readonly logger: PinoLogger,
+  ) {
     this.logger.setContext(HotCacheService.name);
   }
 
@@ -13,7 +16,10 @@ export class HotCacheService implements IHotCache {
     try {
       return await this.redis.get(key);
     } catch (error) {
-      this.logger.warn({ err: error, operation: "read", capability: "response-cache" }, "Redis response-cache read failed; treating as cache miss");
+      this.logger.warn(
+        { err: error, operation: "read", capability: "response-cache" },
+        "Redis response-cache read failed; treating as cache miss",
+      );
       return null;
     }
   }
@@ -22,7 +28,10 @@ export class HotCacheService implements IHotCache {
     try {
       await this.redis.set(key, value, ttlSeconds);
     } catch (error) {
-      this.logger.warn({ err: error, operation: "write", capability: "response-cache" }, "Redis response-cache write failed; keeping successful response");
+      this.logger.warn(
+        { err: error, operation: "write", capability: "response-cache" },
+        "Redis response-cache write failed; keeping successful response",
+      );
     }
   }
 }

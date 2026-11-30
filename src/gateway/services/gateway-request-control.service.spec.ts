@@ -169,21 +169,49 @@ describe("GatewayRequestControlService", () => {
   });
 
   it("rejects with 503 when Redis concurrency control is unavailable in production", async () => {
-    const { service } = createService({
-      acquireSemaphoreSlot: jest.fn<RedisService["acquireSemaphoreSlot"]>().mockRejectedValue(new Error("offline")),
-    }, { NODE_ENV: "production" });
-    await expect(service.execute("key-1", "lock-1", async () => null, async value => value, async () => "unused"))
-      .rejects.toMatchObject({ status: 503 });
+    const { service } = createService(
+      {
+        acquireSemaphoreSlot: jest
+          .fn<RedisService["acquireSemaphoreSlot"]>()
+          .mockRejectedValue(new Error("offline")),
+      },
+      { NODE_ENV: "production" },
+    );
+    await expect(
+      service.execute(
+        "key-1",
+        "lock-1",
+        async () => null,
+        async (value) => value,
+        async () => "unused",
+      ),
+    ).rejects.toMatchObject({ status: 503 });
   });
 
   it("uses process-local quota, concurrency, and uncoalesced work outside production", async () => {
-    const { service } = createService({
-      incrementWithExpiry: jest.fn<RedisService["incrementWithExpiry"]>().mockRejectedValue(new Error("offline")),
-      acquireSemaphoreSlot: jest.fn<RedisService["acquireSemaphoreSlot"]>().mockRejectedValue(new Error("offline")),
-      acquireLock: jest.fn<RedisService["acquireLock"]>().mockRejectedValue(new Error("offline")),
-    }, { NODE_ENV: "test" });
-    await expect(service.execute("key-1", "lock-1", async () => null, async value => value, async () => "generated"))
-      .resolves.toBe("generated");
+    const { service } = createService(
+      {
+        incrementWithExpiry: jest
+          .fn<RedisService["incrementWithExpiry"]>()
+          .mockRejectedValue(new Error("offline")),
+        acquireSemaphoreSlot: jest
+          .fn<RedisService["acquireSemaphoreSlot"]>()
+          .mockRejectedValue(new Error("offline")),
+        acquireLock: jest
+          .fn<RedisService["acquireLock"]>()
+          .mockRejectedValue(new Error("offline")),
+      },
+      { NODE_ENV: "test" },
+    );
+    await expect(
+      service.execute(
+        "key-1",
+        "lock-1",
+        async () => null,
+        async (value) => value,
+        async () => "generated",
+      ),
+    ).resolves.toBe("generated");
   });
 
   it("writes a short-lived failure marker when the lock holder fails", async () => {

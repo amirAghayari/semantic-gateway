@@ -39,7 +39,6 @@ import { GatewayRequestControlService } from "./gateway-request-control.service.
 import { GatewayMetricsService } from "../metrics/gateway-metrics.service.js";
 import { ModelPricingService } from "../cost/model-pricing.service.js";
 
-
 export interface GatewayResult {
   source: "cache" | "llm";
   cacheType: "hot" | "semantic" | null;
@@ -209,13 +208,14 @@ export class GatewayService {
       completionModel,
       cacheContext,
       hotCacheKey,
-    } = prepared;    const persistedPrompt = this.storePrompts ? normalizedPrompt : null;
+    } = prepared;
+    const persistedPrompt = this.storePrompts ? normalizedPrompt : null;
 
     return this.requestControl.execute<GatewayResult>(
       identity.apiKeyId,
       `gw:singleflight:${hotCacheKey}`,
       // Check the hot cache for a cached response
-      () => this.readHotCache(hotCacheKey),
+      () => this.hotCache.get(hotCacheKey),
       // Map the cached response to a GatewayResult if found
       async (response) => {
         const latencyMs = this.elapsedMs(startedAt);
@@ -323,42 +323,33 @@ export class GatewayService {
             "Gateway request failed at stage",
           );
 
-          await this.sideEffects.writeRequestLogBestEffort("failed gateway request", {
-            apiKeyId: identity.apiKeyId,
-            tenantId: identity.tenantId,
-            prompt: persistedPrompt,
-            promptHash,
-            isCacheHit: false,
-            similarity: null,
-            cacheId: null,
-            latencyMs: this.elapsedMs(startedAt),
-            provider:
-              stage === "completion_provider"
-                ? completionProviderName
-                : this.llmProvider.providerName,
-            completionModel:
-              stage === "completion_provider" ? completionModel : undefined,
-            errorStage: stage,
-            errorCode: failure.errorCode,
-            errorType: failure.errorType,
-            statusCode: failure.statusCode,
-          });
+          await this.sideEffects.writeRequestLogBestEffort(
+            "failed gateway request",
+            {
+              apiKeyId: identity.apiKeyId,
+              tenantId: identity.tenantId,
+              prompt: persistedPrompt,
+              promptHash,
+              isCacheHit: false,
+              similarity: null,
+              cacheId: null,
+              latencyMs: this.elapsedMs(startedAt),
+              provider:
+                stage === "completion_provider"
+                  ? completionProviderName
+                  : this.llmProvider.providerName,
+              completionModel:
+                stage === "completion_provider" ? completionModel : undefined,
+              errorStage: stage,
+              errorCode: failure.errorCode,
+              errorType: failure.errorType,
+              statusCode: failure.statusCode,
+            },
+          );
           throw this.toPublicException(error);
         }
       },
     );
-  }
-
-  private async readHotCache(key: string): Promise<string | null> {
-    try {
-      return await this.hotCache.get(key);
-    } catch (error) {
-      this.logger.warn(
-        { err: error, hotCacheKey: key },
-        "Hot cache read failed; continuing without hot cache",
-      );
-      return null;
-    }
   }
 
   private elapsedMs(startedAt: number): number {
@@ -625,5 +616,4 @@ export class GatewayService {
     }
     return error;
   }
-
 }
