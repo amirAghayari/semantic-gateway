@@ -4,7 +4,7 @@ const { createDefaultEsmPreset } = require("ts-jest");
 module.exports = {
   ...createDefaultEsmPreset({ tsconfig: "tsconfig.spec.json" }),
   testEnvironment: "node",
-  testPathIgnorePatterns: ["<rootDir>/dist/"],
+  testPathIgnorePatterns: ["<rootDir>/dist/", "<rootDir>/load-tests/"],
   moduleNameMapper: {
     "^(\\.{1,2}/.*)\\.js$": "$1",
   },

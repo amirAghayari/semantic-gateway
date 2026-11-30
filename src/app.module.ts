@@ -15,11 +15,11 @@ import { ApiKeysModule } from "./api-keys/api-keys.module.js";
 import { ProviderCredentialsModule } from "./provider-credentials/provider-credentials.module.js";
 import { validateEnvironment } from "./config/env.validation.js";
 import {
-  DatabaseReadinessRepository,
+  DATABASE_READINESS_REPOSITORY,
   PrismaDatabaseReadinessRepository,
 } from "./infrastructure/prisma/database-readiness.repository.js";
 import {
-  DataRetentionRepository,
+  DATA_RETENTION_REPOSITORY,
   PrismaDataRetentionRepository,
 } from "./infrastructure/prisma/data-retention.repository.js";
 
@@ -40,11 +40,11 @@ import {
   controllers: [AppController],
   providers: [
     {
-      provide: DatabaseReadinessRepository,
+      provide: DATABASE_READINESS_REPOSITORY,
       useClass: PrismaDatabaseReadinessRepository,
     },
     {
-      provide: DataRetentionRepository,
+      provide: DATA_RETENTION_REPOSITORY,
       useClass: PrismaDataRetentionRepository,
     },
     { provide: APP_INTERCEPTOR, useClass: ApiResponseInterceptor },

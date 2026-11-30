@@ -3,13 +3,13 @@ import { ConfigService } from "@nestjs/config";
 import { jest } from "@jest/globals";
 import { PinoLogger } from "nestjs-pino";
 import { AppController } from "./app.controller.js";
-import { DatabaseReadinessRepository } from "./infrastructure/prisma/database-readiness.repository.js";
+import type { IDatabaseReadinessRepository } from "./infrastructure/prisma/database-readiness.repository.js";
 import { RedisService } from "./infrastructure/redis/redis.service.js";
 
 describe("AppController", () => {
   const createController = (nodeEnv = "development") => {
     const check = jest.fn<() => Promise<void>>().mockResolvedValue(undefined);
-    const database = { check } as DatabaseReadinessRepository;
+    const database = { check } as IDatabaseReadinessRepository;
     const redis = {
       ping: jest.fn<() => Promise<void>>().mockResolvedValue(undefined),
     } as unknown as RedisService;

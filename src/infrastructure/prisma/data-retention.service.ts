@@ -1,7 +1,15 @@
-import { Inject, Injectable, OnModuleDestroy, OnModuleInit } from "@nestjs/common";
+import {
+  Inject,
+  Injectable,
+  OnModuleDestroy,
+  OnModuleInit,
+} from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import { PinoLogger } from "nestjs-pino";
-import { DATA_RETENTION_REPOSITORY, type IDataRetentionRepository } from "./data-retention.repository.js";
+import {
+  DATA_RETENTION_REPOSITORY,
+  type IDataRetentionRepository,
+} from "./data-retention.repository.js";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -13,7 +21,8 @@ export class DataRetentionService implements OnModuleInit, OnModuleDestroy {
   private readonly requestLogRetentionDays: number;
 
   constructor(
-    @Inject(DATA_RETENTION_REPOSITORY) private readonly repository: IDataRetentionRepository,
+    @Inject(DATA_RETENTION_REPOSITORY)
+    private readonly repository: IDataRetentionRepository,
     config: ConfigService,
     private readonly logger: PinoLogger,
   ) {
@@ -55,6 +64,7 @@ export class DataRetentionService implements OnModuleInit, OnModuleDestroy {
 
   private async purgeExpiredData(): Promise<void> {
     const now = Date.now();
+    const startedAt = Date.now();
     const cacheCutoff = new Date(now - this.cacheRetentionDays * DAY_MS);
     const promptCutoff = new Date(now - this.promptRetentionDays * DAY_MS);
     const logCutoff = new Date(now - this.requestLogRetentionDays * DAY_MS);
@@ -69,28 +79,30 @@ export class DataRetentionService implements OnModuleInit, OnModuleDestroy {
 
       if (!summary) {
         this.logger.debug(
+          { durationMs: Date.now() - startedAt },
           "Data retention cleanup skipped; another instance holds the lock",
         );
         return;
       }
 
-      if (Object.values(summary).some((count) => count > 0)) {
-        this.logger.info(
-          {
-            deletedCacheEntries: summary.caches,
-            redactedCachePrompts: summary.cachePrompts,
-            redactedLogPrompts: summary.logPrompts,
-            deletedRequestLogs: summary.logs,
-            deletedExpiredVerificationTokens: summary.expiredVerificationTokens,
-            deletedExpiredPasswordResetTokens:
-              summary.expiredPasswordResetTokens,
-            deletedExpiredAuthSessions: summary.expiredAuthSessions,
-          },
-          "Expired data retention cleanup completed",
-        );
-      }
+      this.logger.info(
+        {
+          durationMs: Date.now() - startedAt,
+          deletedCacheEntries: summary.caches,
+          redactedCachePrompts: summary.cachePrompts,
+          redactedLogPrompts: summary.logPrompts,
+          deletedRequestLogs: summary.logs,
+          deletedExpiredVerificationTokens: summary.expiredVerificationTokens,
+          deletedExpiredPasswordResetTokens: summary.expiredPasswordResetTokens,
+          deletedExpiredAuthSessions: summary.expiredAuthSessions,
+        },
+        "Expired data retention cleanup completed",
+      );
     } catch (error) {
-      this.logger.warn({ err: error }, "Data retention cleanup failed");
+      this.logger.warn(
+        { err: error, durationMs: Date.now() - startedAt },
+        "Data retention cleanup failed",
+      );
     }
   }
 }

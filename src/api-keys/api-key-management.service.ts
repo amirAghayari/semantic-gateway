@@ -40,7 +40,8 @@ export class ApiKeyManagementService {
     private readonly apiKeyCache: ApiKeyCacheService,
     config: ConfigService,
   ) {
-    this.isProduction = config.get<string>("NODE_ENV", "development") === "production";
+    this.isProduction =
+      config.get<string>("NODE_ENV", "development") === "production";
     const cacheScope = config.get<string>("CACHE_SCOPE", "private");
     this.defaultCacheScope =
       cacheScope === "tenant" || cacheScope === "global"

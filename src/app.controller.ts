@@ -1,13 +1,22 @@
-import { Controller, Get, ServiceUnavailableException } from "@nestjs/common";
+import {
+  Controller,
+  Get,
+  Inject,
+  ServiceUnavailableException,
+} from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import { PinoLogger } from "nestjs-pino";
-import { DatabaseReadinessRepository } from "./infrastructure/prisma/database-readiness.repository.js";
+import {
+  DATABASE_READINESS_REPOSITORY,
+  type IDatabaseReadinessRepository,
+} from "./infrastructure/prisma/database-readiness.repository.js";
 import { RedisService } from "./infrastructure/redis/redis.service.js";
 
 @Controller()
 export class AppController {
   constructor(
-    private readonly database: DatabaseReadinessRepository,
+    @Inject(DATABASE_READINESS_REPOSITORY)
+    private readonly database: IDatabaseReadinessRepository,
     private readonly redis: RedisService,
     private readonly config: ConfigService,
     private readonly logger: PinoLogger,

@@ -11,8 +11,7 @@ export const DATABASE_READINESS_REPOSITORY = Symbol(
 
 @Injectable()
 export class PrismaDatabaseReadinessRepository implements IDatabaseReadinessRepository {
-  constructor(private readonly prisma: PrismaService) {
-  }
+  constructor(private readonly prisma: PrismaService) {}
   async check(): Promise<void> {
     await this.prisma.$queryRaw`SELECT 1`;
   }
