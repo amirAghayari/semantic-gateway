@@ -19,11 +19,7 @@ import {
   type ICompletionProvider,
   type ILLMProvider,
 } from "../interfaces/llm-provider.interface.js";
-import {
-  CompletionProviderRegistry,
-  type CompletionProviderName,
-  parseCompletionProvider,
-} from "../providers/completion-provider.registry.js";
+import type { CompletionProviderName } from "../providers/completion-provider.registry.js";
 import {
   EMBEDDING_DIMENSIONS,
   getCompletionSettings,
@@ -36,13 +32,13 @@ import {
   HOT_CACHE,
   type IHotCache,
 } from "../interfaces/hot-cache.interface.js";
-import { CacheContextService } from "../cache/cache-context.service.js";
 import { EmbeddingCacheService } from "../cache/embedding-cache.service.js";
-import { RequestLogService } from "../logging/request-log.service.js";
+import { GatewaySideEffectsService } from "./gateway-side-effects.service.js";
+import { GatewayRequestPreparationService } from "./gateway-request-preparation.service.js";
 import { GatewayRequestControlService } from "./gateway-request-control.service.js";
 import { GatewayMetricsService } from "../metrics/gateway-metrics.service.js";
 import { ModelPricingService } from "../cost/model-pricing.service.js";
-import { ProviderCredentialsService } from "../../provider-credentials/services/provider-credentials.service.js";
+
 
 export interface GatewayResult {
   source: "cache" | "llm";
@@ -77,14 +73,12 @@ export class GatewayService {
     @Inject(HOT_CACHE) private readonly hotCache: IHotCache,
     configService: ConfigService,
     private readonly logger: PinoLogger,
-    private readonly cacheContextService: CacheContextService,
     private readonly embeddingCache: EmbeddingCacheService,
-    private readonly requestLogService: RequestLogService,
+    private readonly sideEffects: GatewaySideEffectsService,
     private readonly requestControl: GatewayRequestControlService,
     private readonly metrics: GatewayMetricsService,
     private readonly pricing: ModelPricingService,
-    private readonly providers: CompletionProviderRegistry,
-    private readonly providerCredentials: ProviderCredentialsService,
+    private readonly requestPreparation: GatewayRequestPreparationService,
   ) {
     this.logger.setContext(GatewayService.name);
 
@@ -194,46 +188,28 @@ export class GatewayService {
       startedAt,
     } = input;
 
-    const completionProviderName =
-      selection.provider ??
-      parseCompletionProvider(this.llmProvider.providerName);
-    const completionProvider = this.providers.get(completionProviderName);
-    const userCredential = selection.provider
-      ? await this.providerCredentials.resolveForGateway(
-          identity.tenantId,
-          identity.userId,
-          selection.provider,
-        )
-      : null;
-    const selectedModel = selection.model ?? userCredential?.model;
-    if (selection.provider && !selectedModel) {
-      throw new BadRequestException(
-        "Select a model or configure a default model for this provider",
-      );
-    }
-    const completionModel = selectedModel ?? this.completionSettings.model;
-    const cacheContext: CacheContext = this.cacheContextService.create({
+    const prepared = await this.requestPreparation.prepare({
       identity,
+      selection,
+      defaultProvider: this.llmProvider,
+      defaultModel: this.completionSettings.model,
       embeddingModel: this.embeddingModel,
-      completionProvider: completionProviderName,
-      completionCredential:
-        userCredential?.cacheIdentity ?? `system:${completionProviderName}`,
-      completionModel,
       systemPrompt: this.completionSettings.systemPrompt,
       generationParameters: {
         temperature: this.completionSettings.temperature,
         topP: this.completionSettings.topP,
         maxTokens: this.completionSettings.maxTokens,
       },
-    });
-    const persistedPrompt = this.storePrompts ? normalizedPrompt : null;
-
-    // Include both prompt and generation context so responses from different models,
-    // scopes, or settings can never collide in Redis.
-    const hotCacheKey = this.cacheContextService.hotKey(
-      cacheContext,
       embeddingInput,
-    );
+    });
+    const {
+      completionProvider,
+      completionProviderName,
+      completionApiKey,
+      completionModel,
+      cacheContext,
+      hotCacheKey,
+    } = prepared;    const persistedPrompt = this.storePrompts ? normalizedPrompt : null;
 
     return this.requestControl.execute<GatewayResult>(
       identity.apiKeyId,
@@ -244,7 +220,7 @@ export class GatewayService {
       async (response) => {
         const latencyMs = this.elapsedMs(startedAt);
         this.logger.info({ latencyMs }, "Redis hot cache hit");
-        await this.writeRequestLogBestEffort("hot cache hit", {
+        await this.sideEffects.writeRequestLogBestEffort("hot cache hit", {
           apiKeyId: identity.apiKeyId,
           tenantId: identity.tenantId,
           prompt: persistedPrompt,
@@ -327,7 +303,7 @@ export class GatewayService {
             embedding,
             completionProvider,
             completionProviderName,
-            completionApiKey: userCredential?.apiKey,
+            completionApiKey,
             completionModel,
             cacheContext,
             startedAt,
@@ -347,7 +323,7 @@ export class GatewayService {
             "Gateway request failed at stage",
           );
 
-          await this.writeRequestLogBestEffort("failed gateway request", {
+          await this.sideEffects.writeRequestLogBestEffort("failed gateway request", {
             apiKeyId: identity.apiKeyId,
             tenantId: identity.tenantId,
             prompt: persistedPrompt,
@@ -417,7 +393,7 @@ export class GatewayService {
       "Semantic cache hit",
     );
 
-    void this.persistBestEffort("semantic cache hit hot cache", [
+    void this.sideEffects.persistBestEffort("semantic cache hit hot cache", [
       [
         "write Redis hot cache",
         () =>
@@ -430,13 +406,13 @@ export class GatewayService {
     ]);
 
     // Cache bookkeeping must not turn a successful cache hit into a failed request.
-    void this.persistBestEffort("cache hit bookkeeping", [
+    void this.sideEffects.persistBestEffort("cache hit bookkeeping", [
       [
         "increment cache hit",
         () => this.gatewayRepository.incrementHitCount(input.cached.id),
       ],
     ]);
-    await this.writeRequestLogBestEffort("semantic cache hit", {
+    await this.sideEffects.writeRequestLogBestEffort("semantic cache hit", {
       apiKeyId: input.identity.apiKeyId,
       tenantId: input.identity.tenantId,
       prompt: input.persistedPrompt,
@@ -515,7 +491,7 @@ export class GatewayService {
         completion.finishReason === "stop" ||
         completion.finishReason === "end_turn");
 
-    await this.writeRequestLogBestEffort("model response", {
+    await this.sideEffects.writeRequestLogBestEffort("model response", {
       apiKeyId: input.identity.apiKeyId,
       tenantId: input.identity.tenantId,
       prompt: input.persistedPrompt,
@@ -533,7 +509,7 @@ export class GatewayService {
     });
 
     if (shouldCache) {
-      void this.persistBestEffort("model response cache", [
+      void this.sideEffects.persistBestEffort("model response cache", [
         [
           "save semantic cache",
           () =>
@@ -650,48 +626,4 @@ export class GatewayService {
     return error;
   }
 
-  // Run a set of independent side effects and log any failures without throwing.
-  private async writeRequestLogBestEffort(
-    operation: string,
-    data: Parameters<RequestLogService["write"]>[0],
-  ): Promise<void> {
-    try {
-      await this.requestLogService.write(data);
-    } catch (error) {
-      this.logger.error(
-        {
-          err: error,
-          operation,
-          apiKeyId: data.apiKeyId,
-          promptHash: data.promptHash,
-        },
-        "Request log persistence failed; returning gateway response",
-      );
-    }
-  }
-
-  private async persistBestEffort(
-    operation: string,
-    tasks: Array<[name: string, task: () => Promise<unknown>]>,
-  ): Promise<void> {
-    // Run independent side effects together and report failures individually;
-    // logs/cache bookkeeping should not change the user-facing result.
-    const results = await Promise.allSettled(
-      tasks.map(([, task]) => {
-        try {
-          return Promise.resolve(task());
-        } catch (error) {
-          return Promise.reject(error);
-        }
-      }),
-    );
-    results.forEach((result, index) => {
-      if (result.status === "rejected") {
-        this.logger.warn(
-          { err: result.reason, task: tasks[index][0], operation },
-          "Non-critical gateway persistence failed",
-        );
-      }
-    });
-  }
 }

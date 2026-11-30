@@ -1,6 +1,8 @@
 import { Test, TestingModule } from "@nestjs/testing";
 import { jest } from "@jest/globals";
 import { GatewayService } from "./gateway.service.js";
+import { GatewaySideEffectsService } from "./gateway-side-effects.service.js";
+import { GatewayRequestPreparationService } from "./gateway-request-preparation.service.js";
 import {
   GATEWAY_REPOSITORY,
   type IGatewayRepository,
@@ -81,6 +83,8 @@ describe("GatewayService", () => {
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         GatewayService,
+        GatewaySideEffectsService,
+        GatewayRequestPreparationService,
         { provide: GATEWAY_REPOSITORY, useValue: mockGatewayRepository },
         { provide: LLM_PROVIDER, useValue: mockLlmProvider },
         {
@@ -195,6 +199,22 @@ describe("GatewayService", () => {
     expect(mockGatewayRepository.incrementHitCount).toHaveBeenCalledWith(
       "cache-1",
     );
+  });
+
+  it("returns a hot cache hit without running semantic lookup or providers", async () => {
+    mockHotCache.get.mockResolvedValue("Hot cached response");
+
+    const result = await service.processRequest("Test prompt", {
+      apiKeyId: "key-1",
+      userId: null,
+      tenantId: null,
+      cacheScope: "private",
+    } satisfies GatewayIdentity);
+
+    expect(result).toMatchObject({ source: "cache", cacheType: "hot", response: "Hot cached response" });
+    expect(mockGatewayRepository.findExactCache).not.toHaveBeenCalled();
+    expect(mockLlmProvider.generateEmbedding).not.toHaveBeenCalled();
+    expect(mockLlmProvider.chatCompletion).not.toHaveBeenCalled();
   });
 
   it("serves exact prompt repeats from the prompt hash index", async () => {
