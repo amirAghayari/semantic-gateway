@@ -1,8 +1,8 @@
 import http from "k6/http";
-import { check, sleep } from "k6";
+import { check, sleep, fail } from "k6";
 
-const baseUrl = (__ENV.BASE_URL || "http://localhost:3101").replace(/\/$/, "");
-const accessToken = __ENV.AUTH_ACCESS_TOKEN || "";
+const BASE_URL = (__ENV.BASE_URL || "http://localhost:3101").replace(/\/$/, "");
+const ACCESS_TOKEN = __ENV.AUTH_ACCESS_TOKEN || "";
 
 export const options = {
   stages: [
@@ -15,27 +15,57 @@ export const options = {
   thresholds: {
     http_req_failed: ["rate<0.01"],
     http_req_duration: ["p(95)<500", "p(99)<1000"],
+    checks: ["rate>0.99"],
   },
 };
 
-export default function () {
-  const response = http.get(`${baseUrl}/api/auth/me`, {
+export function setup() {
+  if (!ACCESS_TOKEN) {
+    fail("AUTH_ACCESS_TOKEN is missing. Set it before running k6.");
+  }
+
+  return {
+    token: ACCESS_TOKEN,
+  };
+}
+
+export default function (data: { token: string }) {
+  const response = http.get(`${BASE_URL}/api/auth/me`, {
     headers: {
-      Authorization: `Bearer ${accessToken}`,
+      Authorization: `Bearer ${data.token}`,
+      Accept: "application/json",
     },
+    tags: {
+      endpoint: "auth_me",
+    },
+    timeout: "10s",
   });
 
-  check(response, {
-    "authenticated user endpoint returns 200": (r) => r.status === 200,
-    "response contains the user": (r) => {
+  const success = check(response, {
+    "authenticated endpoint returns 200": (r) => r.status === 200,
+
+    "response contains user id": (r) => {
       try {
-        const body = r.json() as { id?: unknown; email?: unknown };
-        return Boolean(body.id && body.email);
+        return Boolean(r.json("id"));
+      } catch {
+        return false;
+      }
+    },
+
+    "response contains user email": (r) => {
+      try {
+        return Boolean(r.json("email"));
       } catch {
         return false;
       }
     },
   });
+
+  if (!success && __ITER === 0) {
+    console.error(
+      `[AUTH ERROR] VU=${__VU} | Status=${response.status} | Body=${String(response.body).slice(0, 300)}`,
+    );
+  }
 
   sleep(1);
 }

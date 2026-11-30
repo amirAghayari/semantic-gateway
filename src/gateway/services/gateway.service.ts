@@ -244,22 +244,16 @@ export class GatewayService {
       async (response) => {
         const latencyMs = this.elapsedMs(startedAt);
         this.logger.info({ latencyMs }, "Redis hot cache hit");
-        void this.persistBestEffort("hot cache hit log", [
-          [
-            "write request log",
-            () =>
-              this.requestLogService.write({
-                apiKeyId: identity.apiKeyId,
-                tenantId: identity.tenantId,
-                prompt: persistedPrompt,
-                promptHash,
-                isCacheHit: true,
-                similarity: null,
-                cacheId: null,
-                latencyMs,
-              }),
-          ],
-        ]);
+        await this.writeRequestLogBestEffort("hot cache hit", {
+          apiKeyId: identity.apiKeyId,
+          tenantId: identity.tenantId,
+          prompt: persistedPrompt,
+          promptHash,
+          isCacheHit: true,
+          similarity: null,
+          cacheId: null,
+          latencyMs,
+        });
         return {
           source: "cache",
           cacheType: "hot",
@@ -353,34 +347,26 @@ export class GatewayService {
             "Gateway request failed at stage",
           );
 
-          void this.persistBestEffort("failed request log", [
-            [
-              "write failure request log",
-              () =>
-                this.requestLogService.write({
-                  apiKeyId: identity.apiKeyId,
-                  tenantId: identity.tenantId,
-                  prompt: persistedPrompt,
-                  promptHash,
-                  isCacheHit: false,
-                  similarity: null,
-                  cacheId: null,
-                  latencyMs: this.elapsedMs(startedAt),
-                  provider:
-                    stage === "completion_provider"
-                      ? completionProviderName
-                      : this.llmProvider.providerName,
-                  completionModel:
-                    stage === "completion_provider"
-                      ? completionModel
-                      : undefined,
-                  errorStage: stage,
-                  errorCode: failure.errorCode,
-                  errorType: failure.errorType,
-                  statusCode: failure.statusCode,
-                }),
-            ],
-          ]);
+          await this.writeRequestLogBestEffort("failed gateway request", {
+            apiKeyId: identity.apiKeyId,
+            tenantId: identity.tenantId,
+            prompt: persistedPrompt,
+            promptHash,
+            isCacheHit: false,
+            similarity: null,
+            cacheId: null,
+            latencyMs: this.elapsedMs(startedAt),
+            provider:
+              stage === "completion_provider"
+                ? completionProviderName
+                : this.llmProvider.providerName,
+            completionModel:
+              stage === "completion_provider" ? completionModel : undefined,
+            errorStage: stage,
+            errorCode: failure.errorCode,
+            errorType: failure.errorType,
+            statusCode: failure.statusCode,
+          });
           throw this.toPublicException(error);
         }
       },
@@ -431,40 +417,35 @@ export class GatewayService {
       "Semantic cache hit",
     );
 
-    await this.hotCache
-      .set(input.hotCacheKey, input.cached.response, this.hotCacheTtlSeconds)
-      .catch((error) => {
-        this.logger.warn(
-          {
-            err: error,
-            cacheId: input.cached.id,
-            hotCacheKey: input.hotCacheKey,
-          },
-          "Failed to write to Redis hot cache",
-        );
-      });
+    void this.persistBestEffort("semantic cache hit hot cache", [
+      [
+        "write Redis hot cache",
+        () =>
+          this.hotCache.set(
+            input.hotCacheKey,
+            input.cached.response,
+            this.hotCacheTtlSeconds,
+          ),
+      ],
+    ]);
 
     // Cache bookkeeping must not turn a successful cache hit into a failed request.
-    void this.persistBestEffort("cache hit", [
+    void this.persistBestEffort("cache hit bookkeeping", [
       [
         "increment cache hit",
         () => this.gatewayRepository.incrementHitCount(input.cached.id),
       ],
-      [
-        "write request log",
-        () =>
-          this.requestLogService.write({
-            apiKeyId: input.identity.apiKeyId,
-            tenantId: input.identity.tenantId,
-            prompt: input.persistedPrompt,
-            promptHash: input.promptHash,
-            isCacheHit: true,
-            similarity: input.cached.similarity,
-            cacheId: input.cached.id,
-            latencyMs,
-          }),
-      ],
     ]);
+    await this.writeRequestLogBestEffort("semantic cache hit", {
+      apiKeyId: input.identity.apiKeyId,
+      tenantId: input.identity.tenantId,
+      prompt: input.persistedPrompt,
+      promptHash: input.promptHash,
+      isCacheHit: true,
+      similarity: input.cached.similarity,
+      cacheId: input.cached.id,
+      latencyMs,
+    });
 
     return {
       source: "cache",
@@ -534,51 +515,45 @@ export class GatewayService {
         completion.finishReason === "stop" ||
         completion.finishReason === "end_turn");
 
-    if (shouldCache) {
-      await this.hotCache
-        .set(input.hotCacheKey, completion.content, this.hotCacheTtlSeconds)
-        .catch((error) =>
-          this.logger.warn(
-            { err: error, hotCacheKey: input.hotCacheKey },
-            "Hot cache write failed",
-          ),
-        );
-    }
-
-    const tasks: Array<[string, () => Promise<unknown>]> = [
-      [
-        "write request log",
-        () =>
-          this.requestLogService.write({
-            apiKeyId: input.identity.apiKeyId,
-            tenantId: input.identity.tenantId,
-            prompt: input.persistedPrompt,
-            promptHash: input.promptHash,
-            isCacheHit: false,
-            similarity: null,
-            cacheId: null,
-            latencyMs,
-            provider: input.completionProviderName,
-            promptTokens: completion.promptTokens,
-            completionTokens: completion.completionTokens,
-            completionModel: input.completionModel,
-            finishReason: completion.finishReason,
-            costUsd,
-          }),
-      ],
-    ];
+    await this.writeRequestLogBestEffort("model response", {
+      apiKeyId: input.identity.apiKeyId,
+      tenantId: input.identity.tenantId,
+      prompt: input.persistedPrompt,
+      promptHash: input.promptHash,
+      isCacheHit: false,
+      similarity: null,
+      cacheId: null,
+      latencyMs,
+      provider: input.completionProviderName,
+      promptTokens: completion.promptTokens,
+      completionTokens: completion.completionTokens,
+      completionModel: input.completionModel,
+      finishReason: completion.finishReason,
+      costUsd,
+    });
 
     if (shouldCache) {
-      tasks.push([
-        "save semantic cache",
-        () =>
-          this.gatewayRepository.saveToCache({
-            prompt: input.persistedPrompt,
-            promptHash: input.promptHash,
-            response: completion.content,
-            embedding: input.embedding,
-            context: input.cacheContext,
-          }),
+      void this.persistBestEffort("model response cache", [
+        [
+          "save semantic cache",
+          () =>
+            this.gatewayRepository.saveToCache({
+              prompt: input.persistedPrompt,
+              promptHash: input.promptHash,
+              response: completion.content,
+              embedding: input.embedding,
+              context: input.cacheContext,
+            }),
+        ],
+        [
+          "write Redis hot cache",
+          () =>
+            this.hotCache.set(
+              input.hotCacheKey,
+              completion.content,
+              this.hotCacheTtlSeconds,
+            ),
+        ],
       ]);
     } else {
       this.logger.warn(
@@ -589,8 +564,6 @@ export class GatewayService {
         "Response was not cached because it was empty or the provider did not finish normally",
       );
     }
-
-    void this.persistBestEffort("cache miss", tasks);
 
     return {
       source: "llm",
@@ -678,6 +651,25 @@ export class GatewayService {
   }
 
   // Run a set of independent side effects and log any failures without throwing.
+  private async writeRequestLogBestEffort(
+    operation: string,
+    data: Parameters<RequestLogService["write"]>[0],
+  ): Promise<void> {
+    try {
+      await this.requestLogService.write(data);
+    } catch (error) {
+      this.logger.error(
+        {
+          err: error,
+          operation,
+          apiKeyId: data.apiKeyId,
+          promptHash: data.promptHash,
+        },
+        "Request log persistence failed; returning gateway response",
+      );
+    }
+  }
+
   private async persistBestEffort(
     operation: string,
     tasks: Array<[name: string, task: () => Promise<unknown>]>,

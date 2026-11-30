@@ -33,7 +33,7 @@ describe("GatewayService", () => {
   let service: GatewayService;
   let mockGatewayRepository: jest.Mocked<IGatewayRepository>;
   let mockLlmProvider: jest.Mocked<ILLMProvider>;
-  let mockRequestLogRepository: { create: jest.Mock };
+  let mockRequestLogRepository: { create: jest.Mock<() => Promise<void>> };
   let mockHotCache: {
     get: jest.Mock<() => Promise<string | null>>;
     set: jest.Mock<() => Promise<void>>;
@@ -231,6 +231,30 @@ describe("GatewayService", () => {
     expect(result.response).toBe("Mocked LLM Response");
     expect(mockLlmProvider.chatCompletion).toHaveBeenCalled();
     expect(mockGatewayRepository.saveToCache).toHaveBeenCalled();
+  });
+
+  it("returns the model response when cache writes fail", async () => {
+    mockGatewayRepository.saveToCache.mockRejectedValue(new Error("db down"));
+    mockHotCache.set.mockRejectedValue(new Error("redis down"));
+    const result = await service.processRequest("New prompt", {
+      apiKeyId: "key-1",
+      userId: null,
+      tenantId: null,
+      cacheScope: "private",
+    });
+    expect(result.response).toBe("Mocked LLM Response");
+    expect(mockRequestLogRepository.create).toHaveBeenCalled();
+  });
+
+  it("returns successful responses when request log persistence fails", async () => {
+    mockRequestLogRepository.create.mockRejectedValue(new Error("db down"));
+    const result = await service.processRequest("New prompt", {
+      apiKeyId: "key-1",
+      userId: null,
+      tenantId: null,
+      cacheScope: "private",
+    });
+    expect(result.response).toBe("Mocked LLM Response");
   });
 
   it("uses the connected provider key and selected model for completion", async () => {
