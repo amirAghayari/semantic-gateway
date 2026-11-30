@@ -1,6 +1,7 @@
 import { Injectable } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import { RedisService } from "../../infrastructure/redis/redis.service.js";
+import { PinoLogger } from "nestjs-pino";
 
 /**
  * Cost-saving cache for embedding vectors. Semantic cache lookups still need
@@ -14,7 +15,9 @@ export class EmbeddingCacheService {
   constructor(
     private readonly redis: RedisService,
     config: ConfigService,
+    private readonly logger: PinoLogger,
   ) {
+    this.logger.setContext(EmbeddingCacheService.name);
     const configured = Number(
       config.get<string | number>("EMBEDDING_CACHE_TTL_SECONDS", 86_400),
     );
@@ -29,7 +32,12 @@ export class EmbeddingCacheService {
     generate: () => Promise<number[]>,
   ): Promise<number[]> {
     const key = `gw:embedding:${embeddingModel}:${promptHash}`;
-    const cached = await this.redis.get(key);
+    let cached: string | null = null;
+    try {
+      cached = await this.redis.get(key);
+    } catch (error) {
+      this.logger.warn({ err: error, operation: "read", capability: "embedding-cache" }, "Redis embedding-cache read failed; generating embedding");
+    }
     if (cached) {
       try {
         const embedding = JSON.parse(cached) as unknown;
@@ -42,14 +50,18 @@ export class EmbeddingCacheService {
         ) {
           return embedding;
         }
-      } catch {
-        // Corrupt cache entry: regenerate below.
+      } catch (error) {
+        this.logger.warn({ err: error, operation: "decode", capability: "embedding-cache" }, "Invalid embedding-cache entry; generating embedding");
       }
     }
 
     const embedding = await generate();
     if (embedding.length === dimensions) {
-      void this.redis.set(key, JSON.stringify(embedding), this.ttlSeconds);
+      try {
+        await this.redis.set(key, JSON.stringify(embedding), this.ttlSeconds);
+      } catch (error) {
+        this.logger.warn({ err: error, operation: "write", capability: "embedding-cache" }, "Redis embedding-cache write failed; keeping generated embedding");
+      }
     }
     return embedding;
   }
