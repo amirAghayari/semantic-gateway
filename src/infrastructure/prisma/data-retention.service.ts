@@ -1,7 +1,7 @@
-import { Injectable, OnModuleDestroy, OnModuleInit } from "@nestjs/common";
+import { Inject, Injectable, OnModuleDestroy, OnModuleInit } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import { PinoLogger } from "nestjs-pino";
-import { DataRetentionRepository } from "./data-retention.repository.js";
+import { DATA_RETENTION_REPOSITORY, type IDataRetentionRepository } from "./data-retention.repository.js";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -13,7 +13,7 @@ export class DataRetentionService implements OnModuleInit, OnModuleDestroy {
   private readonly requestLogRetentionDays: number;
 
   constructor(
-    private readonly repository: DataRetentionRepository,
+    @Inject(DATA_RETENTION_REPOSITORY) private readonly repository: IDataRetentionRepository,
     config: ConfigService,
     private readonly logger: PinoLogger,
   ) {

@@ -1,14 +1,17 @@
 import { Injectable } from "@nestjs/common";
 import { PrismaService } from "./prisma.service.js";
 
-export abstract class DatabaseReadinessRepository {
-  abstract check(): Promise<void>;
+export interface IDatabaseReadinessRepository {
+  check(): Promise<void>;
 }
 
+export const DATABASE_READINESS_REPOSITORY = Symbol(
+  "DATABASE_READINESS_REPOSITORY",
+);
+
 @Injectable()
-export class PrismaDatabaseReadinessRepository extends DatabaseReadinessRepository {
+export class PrismaDatabaseReadinessRepository implements IDatabaseReadinessRepository {
   constructor(private readonly prisma: PrismaService) {
-    super();
   }
   async check(): Promise<void> {
     await this.prisma.$queryRaw`SELECT 1`;

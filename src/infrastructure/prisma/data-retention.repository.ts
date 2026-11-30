@@ -18,14 +18,15 @@ export interface RetentionSummary {
   expiredAuthSessions: number;
 }
 
-export abstract class DataRetentionRepository {
-  abstract purge(cutoffs: RetentionCutoffs): Promise<RetentionSummary | null>;
+export interface IDataRetentionRepository {
+  purge(cutoffs: RetentionCutoffs): Promise<RetentionSummary | null>;
 }
 
+export const DATA_RETENTION_REPOSITORY = Symbol("DATA_RETENTION_REPOSITORY");
+
 @Injectable()
-export class PrismaDataRetentionRepository extends DataRetentionRepository {
+export class PrismaDataRetentionRepository implements IDataRetentionRepository {
   constructor(private readonly prisma: PrismaService) {
-    super();
   }
 
   purge(cutoffs: RetentionCutoffs): Promise<RetentionSummary | null> {
