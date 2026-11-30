@@ -25,12 +25,17 @@ export class ApiResponseInterceptor<T> implements NestInterceptor<
   T,
   ApiSuccessResponse<T> | T
 > {
+  // Intercepts incoming requests and transforms successful responses
+  // into a standardized format containing the response data,
+  // timestamp, and request ID.
   intercept(
     context: ExecutionContext,
+    // CallHandler provides access to the next handler in the request pipeline.
+    // It allows the interceptor to continue request execution and transform
+    // the handler's response before sending it back to the client.
     next: CallHandler<T>,
   ): Observable<ApiSuccessResponse<T> | T> {
     const request = context.switchToHttp().getRequest<RequestWithId>();
-
     return next.handle().pipe(
       map((data) => {
         // 204 responses must not have a body.

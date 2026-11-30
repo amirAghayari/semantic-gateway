@@ -39,6 +39,11 @@ interface ErrorBody {
   };
 }
 
+// The @Catch() decorator allows this filter to catch all exceptions
+// thrown during HTTP request processing and handle them centrally.
+// The catch method determines the appropriate status code, logs the
+// exception, builds a standardized error response, and sends it back
+// to the client with the necessary headers.
 @Catch()
 @Injectable()
 export class ApiExceptionFilter implements ExceptionFilter {
@@ -49,6 +54,7 @@ export class ApiExceptionFilter implements ExceptionFilter {
     const request = http.getRequest<RequestWithId>();
     const response = http.getResponse<HttpResponse>();
     const isHttpException = exception instanceof HttpException;
+    // Determine the appropriate HTTP status code and response body based on the exception type.
     const statusCode = isHttpException
       ? exception.getStatus()
       : HttpStatus.INTERNAL_SERVER_ERROR;
