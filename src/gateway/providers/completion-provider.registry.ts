@@ -6,24 +6,33 @@ import type {
 import { OpenAiLlmProvider } from "./openai-llm.provider.js";
 import { OpenRouterLlmProvider } from "./openrouter-llm.provider.js";
 
-export type CompletionProviderName = "openai" | "openrouter";
+export const COMPLETION_PROVIDER_NAMES = ["openai", "openrouter"] as const;
+export type CompletionProviderName = (typeof COMPLETION_PROVIDER_NAMES)[number];
 
 @Injectable()
+// Registry for LLM providers
 export class CompletionProviderRegistry {
+  private readonly providers: ReadonlyMap<
+    CompletionProviderName,
+    ICompletionProvider
+  >;
+
   constructor(
     private readonly openAi: OpenAiLlmProvider,
     private readonly openRouter: OpenRouterLlmProvider,
-  ) {}
+  ) {
+    this.providers = new Map<CompletionProviderName, ICompletionProvider>([
+      ["openai", this.openAi],
+      ["openrouter", this.openRouter],
+    ]);
+  }
 
   get(provider: CompletionProviderName): ICompletionProvider {
-    switch (provider) {
-      case "openai":
-        return this.openAi;
-      case "openrouter":
-        return this.openRouter;
-      default:
-        throw new BadRequestException("Unsupported LLM provider");
+    const implementation = this.providers.get(provider);
+    if (!implementation) {
+      throw new BadRequestException("Unsupported LLM provider");
     }
+    return implementation;
   }
 
   async listModels(
@@ -35,6 +44,7 @@ export class CompletionProviderRegistry {
 }
 
 export function parseCompletionProvider(value: string): CompletionProviderName {
-  if (value === "openai" || value === "openrouter") return value;
+  const provider = COMPLETION_PROVIDER_NAMES.find((name) => name === value);
+  if (provider) return provider;
   throw new BadRequestException("Provider must be openai or openrouter");
 }

@@ -1,3 +1,4 @@
+//  strategy pattern for LLM providers
 export interface ILLMProvider {
   readonly providerName: string;
   generateEmbedding(text: string): Promise<number[]>;
