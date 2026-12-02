@@ -4,6 +4,8 @@ NestJS backend for an LLM gateway with PostgreSQL + pgvector, Redis, and Prisma.
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for development and pull request guidance, [SECURITY.md](SECURITY.md) for private vulnerability reporting, and [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) for community expectations.
 
+This project is licensed under the [Apache License 2.0](LICENSE). Contributions submitted for inclusion are provided under the same license, as described in [CONTRIBUTING.md](CONTRIBUTING.md).
+
 ## Requirements
 
 - Node.js 24 LTS (see `.nvmrc`)

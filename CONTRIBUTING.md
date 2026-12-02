@@ -65,6 +65,10 @@ Use a short, descriptive imperative subject. Conventional Commit prefixes are we
 
 Do not report exploitable vulnerabilities in public issues. Follow the private reporting guidance in [SECURITY.md](SECURITY.md).
 
+## Licensing contributions
+
+This project is distributed under the Apache License 2.0. By intentionally submitting a contribution for inclusion, you agree that it is offered under that license, consistent with section 5 of the license. Only submit work that you created or are authorized to contribute, and disclose any third-party material and its license.
+
 ## Community standards
 
 Participation is subject to the expectations in [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md).
