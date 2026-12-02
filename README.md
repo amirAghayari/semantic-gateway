@@ -6,6 +6,8 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for development and pull request guidance
 
 This project is licensed under the [Apache License 2.0](LICENSE). Contributions submitted for inclusion are provided under the same license, as described in [CONTRIBUTING.md](CONTRIBUTING.md).
 
+Project documentation: [system architecture](docs/architecture.md) and [development setup](docs/development.md).
+
 ## Requirements
 
 - Node.js 24 LTS (see `.nvmrc`)
