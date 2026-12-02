@@ -16,6 +16,17 @@ docker compose up --build
 
 The API is at `http://localhost:3101/api/health` by default. Set `API_HOST_PORT` in `.env` to change the host port. PostgreSQL is exposed on 5433 and Redis on 6379. The local database credentials in `.env.example` are for development only.
 
+Compose also starts Mailpit, a local SMTP capture service. To receive verification and password-reset messages during development, set the following values in `.env` before starting the stack:
+
+```dotenv
+SMTP_HOST=mailpit
+SMTP_PORT=1025
+SMTP_SECURE=false
+SMTP_FROM=semantic-gateway@example.test
+```
+
+Open `http://localhost:8025` to inspect captured messages. Mailpit is only for local development; configure a real SMTP provider for deployments. When running the API directly on the host, use `localhost` for `SMTP_HOST` instead of the Compose service name `mailpit`.
+
 Before the first start, fill in `AUTH_ACCESS_TOKEN_SECRET` (at least 32 random bytes), `PROVIDER_CREDENTIAL_ENCRYPTION_KEY` (32 random bytes encoded as 64 hexadecimal characters), and the API key for the selected `LLM_PROVIDER` (`OPENAI_API_KEY` or `OPENROUTER_API_KEY`). A suitable secret can be generated with:
 
 ```bash
@@ -52,6 +63,8 @@ VALUES ('<id>', '<keyHash>', 'local development', TRUE, NOW());
 ```
 
 For normal use, create keys through the authenticated workspace API instead of inserting them manually. `POST /api/tenants/:tenantId/api-keys` returns the secret once; `GET` lists key metadata and `DELETE /api/tenants/:tenantId/api-keys/:keyId` revokes a key. Only workspace owners and admins can manage keys.
+
+Each workspace can have at most `API_KEY_MAX_ACTIVE_PER_TENANT` active keys (default: 10). Creation is also rate-limited by `API_KEY_CREATE_LIMIT` within `API_KEY_CREATE_WINDOW_SECONDS` (defaults: 5 per hour). Listing accepts an optional `limit` query parameter; it defaults to 100 and is capped at 200. Key secrets are returned only when created. Store them securely; list responses contain metadata, not the secret.
 
 Cache isolation is controlled per API key, with `CACHE_SCOPE` providing the default for newly created keys (`POST /api/tenants/:tenantId/api-keys` can override it):
 
@@ -90,21 +103,41 @@ Different prompts can still create similar cache entries concurrently. Semantic 
 
 - `POST /api/auth/register`, `POST /api/auth/verify-email`, and `POST /api/auth/resend-verification` manage account registration and email verification.
 - `GET /api/auth/verify-email?token=...` is the browser-friendly link embedded in verification emails. It renders a small HTML result page.
+- The verification page submits its confirmation to `POST /api/auth/verify-email/form` and renders an HTML result. API clients can verify directly with `POST /api/auth/verify-email` and a JSON `{"token":"..."}` body.
 - `GET /api/auth/password-reset/confirm?token=...` renders a password reset form, and `POST /api/auth/password-reset/confirm-form` handles that form. Set `FRONTEND_URL` to redirect email links to a dedicated frontend instead.
 - `POST /api/auth/login`, `POST /api/auth/refresh`, `POST /api/auth/logout`, and `GET /api/auth/me` manage refresh-cookie sessions and access tokens. Access tokens are short-lived (`15` minutes) and refresh cookies are rotated with reuse detection. A refresh token that was rotated less than 15 seconds ago can still mint one replacement, so two tabs refreshing at the same time do not log the session out; reuse outside that window revokes the whole token family. Active refresh sessions are capped by `AUTH_MAX_ACTIVE_SESSIONS` (oldest are revoked). `refresh` and `logout` reject browser requests whose `Origin` is not in `CORS_ORIGINS`/`APP_URL`, mitigating CSRF when `COOKIE_SAME_SITE=none`. Access tokens are stateless and remain valid until they expire, even after logout; only refresh sessions are revoked immediately.
 - `POST /api/auth/password-reset/request` and `POST /api/auth/password-reset/confirm` handle JSON password recovery.
 - `GET /api/tenants/:tenantId/api-keys` (optional `?limit=`, max 200), `POST /api/tenants/:tenantId/api-keys`, and `DELETE /api/tenants/:tenantId/api-keys/:keyId` manage workspace keys.
+- `GET`, `PUT /:provider`, `GET /:provider/models`, `PATCH /:provider/default-model`, and `DELETE /:provider` under `/api/tenants/:tenantId/provider-credentials` manage workspace-level provider credentials. Only workspace owners and admins can manage them. Personal credentials use the same operations under `/api/me/provider-credentials` and require an access token.
 - `POST /api/gateway/query` embeds the prompt, checks the scoped semantic cache, and calls the request-selected provider (or configured default) on a miss.
 
-All API routes use the standard success/error envelope. Swagger is available at `/docs`; set `SWAGGER_ENABLED=false` to disable it in production. `/api/health/live` checks that the process is responding; `/api/health/ready` checks PostgreSQL and, in production, Redis. The legacy `/api/health` endpoint remains a liveness response. `/api/metrics` exports Prometheus-format request duration, outcome, and token-usage counters; set `METRICS_TOKEN` (at least 32 bytes) in production and scrape each application instance.
+Successful JSON API responses use an envelope with `success`, `data`, and `meta` fields. `meta` includes an ISO timestamp and request ID (or `null` when unavailable). Errors use `success: false`, an `error` object containing the HTTP status, code, public message and optional details, and `meta` with timestamp, path, and request ID. Browser-facing verification and password-reset pages return HTML. Swagger is available at `/docs`; set `SWAGGER_ENABLED=false` to disable it in production. `/api/health/live` checks that the process is responding; `/api/health/ready` checks PostgreSQL and, in production, Redis. The legacy `/api/health` endpoint remains a liveness response. `/api/metrics` exports Prometheus-format request duration, outcome, and token-usage counters; in production send `Authorization: Bearer <METRICS_TOKEN>` and scrape each application instance. `METRICS_TOKEN` must contain at least 32 bytes in production.
+
+The repository contains load-test source files in `load-tests/`, intended for k6. k6 is not a project dependency, and there is currently no checked-in TypeScript-to-JavaScript build step or npm command for these files. In addition, `auth.test.ts` reads `id` and `email` at the top level of `/api/auth/me`, while the API success envelope nests endpoint data under `data`. Before running the auth scenario, transpile the TypeScript source to JavaScript and update those assertions to read `data.id` and `data.email`. The scripts use `BASE_URL` (default `http://localhost:3101`) and the auth script also requires `AUTH_ACCESS_TOKEN`.
 
 Set `TRUST_PROXY` to the number of reverse-proxy hops in front of the API (usually `1`). Without it, authentication rate limiting sees the proxy address instead of the real client IP. `COOKIE_SAME_SITE` defaults to `strict`; use `none` only when the frontend and API are on different sites and both are served over HTTPS.
 
 ## Production backend checklist
 
+### Environment variable reference
+
+`.env.example` is the complete checked-in list of supported settings and their local defaults. The groups below summarize the settings most operators need to review:
+
+| Group | Variables | Purpose |
+| --- | --- | --- |
+| Runtime and logging | `NODE_ENV`, `PORT`, `API_HOST_PORT`, `SERVICE_NAME`, `LOG_LEVEL`, `LOG_PRETTY`, `TRUST_PROXY` | Runtime mode, bind/published ports, structured logging, and trusted proxy hops. `API_HOST_PORT` is used by Compose; `PORT` is the port inside the API process/container. |
+| Database and Redis | `DATABASE_URL`, `REDIS_URL`, `DATABASE_POOL_MAX`, `DATABASE_CONNECTION_TIMEOUT_MS`, `DATABASE_STATEMENT_TIMEOUT_MS` | PostgreSQL/Redis connections and database pool/timeouts. Compose overrides the service connection URLs for container networking. |
+| Identity, cookies, and email | `APP_URL`, `API_PUBLIC_URL`, `FRONTEND_URL`, `CORS_ORIGINS`, `AUTH_ACCESS_TOKEN_SECRET`, `AUTH_MAX_ACTIVE_SESSIONS`, `COOKIE_SAME_SITE`, `COOKIE_DOMAIN`, `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_FROM` | Registration links, browser origins, sessions, cookie policy, and SMTP delivery. Production requires HTTPS `APP_URL`, non-empty `CORS_ORIGINS`, the access-token secret, `SMTP_HOST`, and `SMTP_FROM`; SMTP credentials must be supplied as a pair. `API_PUBLIC_URL` is optional. |
+| Provider and credentials | `LLM_PROVIDER`, `OPENAI_API_KEY`, `OPENROUTER_API_KEY`, `PROVIDER_CREDENTIAL_ENCRYPTION_KEY`, `OPENROUTER_BASE_URL`, `OPENROUTER_SITE_URL`, `OPENROUTER_SITE_NAME` | Default completion/embedding provider, provider access, encryption of user-owned keys, and optional OpenRouter request metadata. The selected provider's API key and 64-character hexadecimal encryption key are required at startup. |
+| Models and generation | `EMBEDDING_MODEL`, `OPENAI_COMPLETION_MODEL`, `OPENROUTER_EMBEDDING_MODEL`, `OPENROUTER_COMPLETION_MODEL`, provider timeout variables, `SYSTEM_PROMPT`, `COMPLETION_TEMPERATURE`, `COMPLETION_TOP_P`, `COMPLETION_MAX_TOKENS` | Model selection, provider timeouts, system instructions, and generation parameters. Embeddings must produce 1536 dimensions for the current database schema. |
+| Cache, limits, and retention | `SEMANTIC_THRESHOLD`, `CACHE_SCOPE`, `ALLOW_GLOBAL_CACHE_SCOPE`, `GATEWAY_REQUEST_LIMIT`, `GATEWAY_REQUEST_WINDOW_SECONDS`, `GATEWAY_MAX_CONCURRENT_REQUESTS`, `HOT_CACHE_TTL_SECONDS`, `EMBEDDING_CACHE_TTL_SECONDS`, `API_KEY_CACHE_TTL_SECONDS`, `API_KEY_MAX_ACTIVE_PER_TENANT`, `API_KEY_CREATE_LIMIT`, `API_KEY_CREATE_WINDOW_SECONDS`, `STORE_PROMPTS`, `CACHE_RETENTION_DAYS`, `PROMPT_RETENTION_DAYS`, `REQUEST_LOG_RETENTION_DAYS` | Cache matching and scope, traffic/key limits, cache lifetimes, prompt storage, and cleanup periods. See the cache and key sections for defaults and security behavior. |
+| Monitoring and cost estimates | `SWAGGER_ENABLED`, `METRICS_TOKEN`, `PROMPT_COST_PER_1M_TOKENS`, `COMPLETION_COST_PER_1M_TOKENS` | Swagger exposure, metrics authentication, and optional token price overrides for estimated costs. Unknown model prices remain `NULL` unless rates are configured. |
+
+Defaults and supported settings may change with the code. Consult `.env.example` alongside this table when configuring an environment, and never commit production secrets.
+
 Before deploying the backend:
 
-1. Set `NODE_ENV=production`, `DATABASE_URL`, `REDIS_URL`, `AUTH_ACCESS_TOKEN_SECRET` (at least 32 bytes), `PROVIDER_CREDENTIAL_ENCRYPTION_KEY` (64 hex characters), a valid HTTPS `APP_URL`, `API_PUBLIC_URL`, the selected provider credential, and working `SMTP_HOST`/`SMTP_FROM` settings.
+1. Set `NODE_ENV=production`, `DATABASE_URL`, `REDIS_URL`, `AUTH_ACCESS_TOKEN_SECRET` (at least 32 bytes), `PROVIDER_CREDENTIAL_ENCRYPTION_KEY` (64 hex characters), a valid HTTPS `APP_URL`, the selected provider credential, and working `SMTP_HOST`/`SMTP_FROM` settings. `API_PUBLIC_URL` is optional; set it to the externally reachable API base URL when email links should use a different host from `APP_URL`.
 2. Set `CORS_ORIGINS` to a comma-separated list of exact HTTPS frontend origins, `METRICS_TOKEN` to a random secret of at least 32 bytes, `TRUST_PROXY` to the number of proxy hops, and `SWAGGER_ENABLED=false` unless `/docs` is protected. Set `SMTP_PORT`, `SMTP_SECURE`, and SMTP authentication consistently with the mail provider. Do not commit secret values.
 3. Apply the checked-in database migrations with `npm run db:deploy`; confirm pgvector is available to the PostgreSQL role and test a backup restore. The embedding column is fixed at 1536 dimensions; changing embedding models with a different dimension requires a migration and re-embedding plan.
 4. Configure HTTPS termination, access to `/docs` as appropriate, and alerts for readiness failures and provider errors. Helmet security headers are enabled by the application; Swagger's inline UI is excluded from CSP enforcement.
