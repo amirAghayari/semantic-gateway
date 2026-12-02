@@ -8,7 +8,7 @@ import type { IAuthSessionRepository } from "../interfaces/auth-session.reposito
  * was rotated moments ago can still mint one replacement inside this window.
  * Reuse outside the window is treated as token theft.
  */
-const ROTATION_GRACE_MS = 15_000;
+const ROTATION_GRACE_MS = 15_000; // 15 seconds
 
 @Injectable()
 export class PrismaAuthSessionRepository implements IAuthSessionRepository {
