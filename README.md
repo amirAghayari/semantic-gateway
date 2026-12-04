@@ -349,14 +349,25 @@ npm run db:deploy
 
 ### Load tests
 
-Load-test sources live in `load-tests/` and are intended for [k6](https://k6.io). k6 is not a project dependency, and there is currently no checked-in TypeScript-to-JavaScript build step or npm command for these files.
+Load-test scripts live in `load-tests/` and use [k6](https://k6.io), which is not an npm dependency. The JavaScript `gateway.js` script targets the main workload: `POST /api/gateway/query`, including API-key validation, Redis cache, PostgreSQL/pgvector lookup, embeddings, and (in `provider-miss` mode) completion-provider calls. The existing `.test.ts` files are examples, not directly runnable by k6; k6 needs JavaScript or a separate TypeScript build step.
 
-Before running the auth scenario:
+Start the API and its dependencies first, then set `BASE_URL` (default `http://localhost:3101`) and `GATEWAY_API_KEY` to an active key. Run a low-cost hot-cache check:
 
-1. Transpile the TypeScript source to JavaScript.
-2. Update the assertions in `auth.test.ts` to read `data.id` and `data.email`, since the API envelope nests endpoint data under `data` (the script currently reads them at the top level of `/api/auth/me`).
+```powershell
+k6 run .\load-tests\gateway.js --env GATEWAY_API_KEY=your-key
+```
 
-The scripts use `BASE_URL` (default `http://localhost:3101`); the auth script also requires `AUTH_ACCESS_TOKEN`.
+The script warms the configured prompt once before measurement and then repeats it, asserting the response comes from the Redis hot cache. Use `GATEWAY_PROMPT` to change the warmup prompt. By default it runs for one minute with one VU and pauses 1.2 seconds between requests; tune with `VUS`, `DURATION`, and `PAUSE_SECONDS`. The gateway's default limit is 60 requests per minute per API key, so increase the rate or VUs only if the target environment is configured for it.
+
+To measure cache misses and provider calls, use a unique prompt per request:
+
+```powershell
+k6 run .\load-tests\gateway.js --env GATEWAY_API_KEY=your-key --env MODE=provider-miss --env DURATION=30s
+```
+
+`provider-miss` can incur embedding and completion-provider charges and writes cache/log records. Start with one VU and a short duration, and use a test workspace/key and provider account. Each generated prompt is unique so it bypasses the cache; the script expects the response source to be `llm`.
+
+Thresholds are starting points (`p95 < 5s`, `p99 < 15s`, failures below 1%) and should be adjusted to match the target deployment and provider latency. The API wraps successful response data under `data`.
 
 ## Known limitations
 
