@@ -500,7 +500,7 @@ export class GatewayService {
     });
 
     if (shouldCache) {
-      void this.sideEffects.persistBestEffort("model response cache", [
+      await this.sideEffects.persistBestEffort("model response cache", [
         [
           "save semantic cache",
           () =>
